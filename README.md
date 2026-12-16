@@ -128,6 +128,7 @@ Cloudflare Workers serves `hub/public/` via `[assets]` and routes `/api/*` to `c
    ```bash
    npx wrangler deploy
    ```
+   *(If using **Cloudflare Dashboard Git Integration**: set **Build command** = empty, **Deploy command** = `npx wrangler deploy`, and **Root directory** = `/`.)*
 
 ---
 
