@@ -1,0 +1,25 @@
+# Hub runtime: tasks, logs, tokens, approvals, backups
+data/
+.env
+.env.local
+.env.*.local
+.vercel/
+.wrangler/
+
+# Agent-side mirrors, scratch, and retired/archived agents
+agents/_retired/
+agents/*/.claude/
+agents/*/.agents/
+agents/*/.hub/
+agents/*/inbox/
+agents/*/outbox/
+agents/*/state/
+agents/*/sources/
+
+# Personal or confidential
+shared/me.md
+
+# Dependencies
+**/node_modules/
+**/.venv/
+**/__pycache__/

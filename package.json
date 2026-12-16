@@ -1,0 +1,16 @@
+{
+  "name": "myagents",
+  "version": "0.2.0",
+  "private": true,
+  "type": "module",
+  "description": "Generalized multi-agent hub with first-time setup, Chief full authority, Buzz fun commentary, 6 API providers, and local/Vercel/Cloudflare deployment.",
+  "engines": {
+    "node": ">=20.0.0"
+  },
+  "scripts": {
+    "start": "node hub/server.mjs",
+    "test": "node --test \"hub/tests/*.test.mjs\"",
+    "dev:cloudflare": "npx wrangler dev",
+    "deploy:cloudflare": "npx wrangler deploy"
+  }
+}

@@ -1,0 +1,7 @@
+# Agents and the hub write LF files; keep them LF in the working tree on Windows too.
+* text=auto eol=lf
+*.cmd text eol=crlf
+*.bat text eol=crlf
+*.png binary
+*.jpg binary
+*.pdf binary

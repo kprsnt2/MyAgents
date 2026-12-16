@@ -1,0 +1,23 @@
+name = "myagents"
+main = "cloudflare/worker.mjs"
+compatibility_date = "2025-04-01"
+compatibility_flags = ["nodejs_compat"]
+
+[assets]
+directory = "./hub/public"
+binding = "ASSETS"
+
+# Optional persistent server-side state across devices:
+# Create a KV namespace (`npx wrangler kv namespace create MYAGENTS_KV`) and uncomment below:
+# [[kv_namespaces]]
+# binding = "MYAGENTS_KV"
+# id = "YOUR_KV_NAMESPACE_ID"
+
+# Set secrets in Cloudflare Dashboard or via CLI:
+# npx wrangler secret put GEMINI_API_KEY
+# npx wrangler secret put OPENROUTER_API_KEY
+# npx wrangler secret put NVIDIA_API_KEY
+# npx wrangler secret put OPENAI_API_KEY
+# npx wrangler secret put ANTHROPIC_API_KEY
+# npx wrangler secret put DEEPSEEK_API_KEY
+# npx wrangler secret put MYAGENTS_ACCESS_KEY

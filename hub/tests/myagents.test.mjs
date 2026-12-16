@@ -1,0 +1,224 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
+import os from 'node:os';
+import {
+  PROVIDERS,
+  API_PROVIDER_IDS,
+  DEFAULT_MAX_OUTPUT_TOKENS,
+  buildProviderRequest,
+  parseProviderResponse,
+  resolveMaxOutputTokens,
+  resolveApiKey,
+  providerStatusSummary,
+} from '../providers.mjs';
+import { buildTeamConfig, defaultAgentSpecs, STANDING_RULES } from '../defaults.mjs';
+import { createHub } from '../hub.mjs';
+import { applySetupToLocalHub } from '../scaffold.mjs';
+import { handleCloudRequest } from '../cloud-handler.mjs';
+import { makeConfig } from './helpers.mjs';
+
+test('providers: all 6 providers build requests, parse responses, and include free/paid training notices', () => {
+  assert.deepEqual(API_PROVIDER_IDS.sort(), ['anthropic', 'deepseek', 'gemini', 'nvidia', 'openai', 'openrouter']);
+  for (const id of API_PROVIDER_IDS) {
+    const p = PROVIDERS[id];
+    assert.ok(p.trainingNotice.free.length > 20, `${id} has free tier training notice`);
+    assert.ok(p.trainingNotice.paid.length > 20, `${id} has paid tier notice`);
+    const req = buildProviderRequest({
+      provider: id,
+      apiKey: 'test-key-123',
+      tier: 'free',
+      system: 'You are helpful.',
+      messages: [{ role: 'user', content: 'Hello!' }],
+      tools: [{ name: 'ping', description: 'Ping', parameters: { type: 'object', properties: {} } }],
+      maxOutputTokens: 4096,
+    });
+    assert.ok(req.url.startsWith('https://'));
+    assert.equal(req.maxOutputTokens, 4096);
+  }
+
+  // Anthropic response parsing (text + tool_use)
+  const anth = parseProviderResponse('anthropic', {
+    content: [
+      { type: 'text', text: 'Checking that.' },
+      { type: 'tool_use', id: 'tu_1', name: 'workspace_list', input: {} },
+    ],
+    usage: { input_tokens: 10, output_tokens: 20 },
+  });
+  assert.equal(anth.text, 'Checking that.');
+  assert.equal(anth.toolCalls[0].name, 'workspace_list');
+  assert.equal(anth.usage.totalTokens, 30);
+
+  // Gemini response parsing (text + functionCall)
+  const gem = parseProviderResponse('gemini', {
+    candidates: [
+      {
+        content: {
+          parts: [
+            { text: 'Working on it.' },
+            { functionCall: { name: 'web_fetch', args: { url: 'https://example.org' } } },
+          ],
+        },
+      },
+    ],
+    usageMetadata: { promptTokenCount: 15, candidatesTokenCount: 25, totalTokenCount: 40 },
+  });
+  assert.equal(gem.text, 'Working on it.');
+  assert.equal(gem.toolCalls[0].name, 'web_fetch');
+  assert.equal(gem.usage.totalTokens, 40);
+
+  // OpenAI-compatible response parsing (nvidia/openai/openrouter/deepseek)
+  const oai = parseProviderResponse('openai', {
+    choices: [{ message: { content: 'Done!', tool_calls: [{ id: 'c1', function: { name: 'ping', arguments: '{"x":1}' } }] } }],
+    usage: { prompt_tokens: 5, completion_tokens: 7, total_tokens: 12 },
+  });
+  assert.equal(oai.text, 'Done!');
+  assert.deepEqual(oai.toolCalls[0].args, { x: 1 });
+});
+
+test('cost guard: clamps output tokens to 8K default cap and resolves env/secrets safely', () => {
+  assert.equal(DEFAULT_MAX_OUTPUT_TOKENS, 8192);
+  assert.equal(resolveMaxOutputTokens(32000, {}), 8192);
+  assert.equal(resolveMaxOutputTokens(4096, {}), 4096);
+  assert.equal(resolveMaxOutputTokens(50, {}), 128);
+  assert.equal(resolveMaxOutputTokens(12000, { MYAGENTS_MAX_OUTPUT_CAP: 16384 }), 12000);
+
+  const env = { GEMINI_API_KEY: 'gem-secret', OPENROUTER_API_KEY: 'or-secret' };
+  assert.equal(resolveApiKey('gemini', { env }).key, 'gem-secret');
+  assert.equal(resolveApiKey('gemini', { env }).source, 'env');
+  const summary = providerStatusSummary({ env });
+  assert.equal(summary.gemini.configured, true);
+  assert.equal(summary.openai.configured, false);
+  // Summary must never contain the raw key string
+  assert.equal(JSON.stringify(summary).includes('gem-secret'), false);
+});
+
+test('defaults & setup: default 4 agents, Chief complete authority, Buzz non-hurting commentary, custom agent count & aims', () => {
+  const defs = defaultAgentSpecs();
+  assert.deepEqual(defs.map((d) => d.key), ['chief', 'scout', 'maker', 'buzz']);
+
+  const cfg = buildTeamConfig({ useDefaults: true, provider: 'openrouter', tier: 'free' });
+  assert.deepEqual(Object.keys(cfg.agents), ['chief', 'scout', 'maker', 'buzz']);
+  assert.ok(cfg.agents.chief.can_hire.per_week >= 999);
+  assert.equal(cfg.agents.buzz.chime_in, true);
+  assert.equal(cfg.agents.buzz.comment_on_actions, true);
+  assert.equal(cfg.agents.buzz.max_output_tokens, 350);
+  assert.equal(cfg.provider.max_output_tokens, 8192);
+  assert.match(STANDING_RULES[0], /without saying "no"/i);
+
+  // Custom count & aims
+  const custom = buildTeamConfig({
+    useDefaults: false,
+    count: 3,
+    provider: 'nvidia',
+    tier: 'paid',
+    maxOutputTokens: 4096,
+    customAgents: [
+      { key: 'chief', name: 'Boss', icon: '👑', purpose: 'Lead everything', isChief: true },
+      { key: 'coder', name: 'Coder', icon: '💻', purpose: 'Write full-stack TypeScript' },
+      { key: 'buzz', name: 'Buzz', icon: '🎉', purpose: 'Cheer on every action', isBuzz: true },
+    ],
+  });
+  assert.deepEqual(Object.keys(custom.agents), ['chief', 'coder', 'buzz']);
+  assert.equal(custom.provider.default, 'nvidia');
+  assert.equal(custom.provider.max_output_tokens, 4096);
+});
+
+test('local hub: applySetupToLocalHub scaffolds agents and Buzz comments on actions', async () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'myagents-setup-'));
+  const base = makeConfig({ agents: { chief: { name: 'Chief', icon: '🧭', dir: 'agents/chief', runner: 'claude', runners_allowed: ['claude', 'agy'], claude: { allow: [], deny: [] } } } });
+  fs.mkdirSync(path.join(root, 'agents', 'chief'), { recursive: true });
+  fs.writeFileSync(path.join(root, 'agents', 'chief', 'modes.md'), '# Modes\n## chat — Chat\n> Chat\n{{input}}\n');
+  const hub = createHub({ root, configOverride: base });
+  try {
+    applySetupToLocalHub(hub, { use_defaults: true, provider: 'gemini', tier: 'free', max_output_tokens: 8192, me_text: '# About me\nBuilder.' });
+    assert.deepEqual(Object.keys(hub.config().agents), ['chief', 'scout', 'maker', 'buzz']);
+    assert.ok(fs.existsSync(path.join(root, 'agents', 'maker', 'AGENTS.md')));
+    assert.match(fs.readFileSync(path.join(root, 'shared', 'me.md'), 'utf8'), /Builder/);
+
+    // Verify Buzz queues an action comment when a work run finishes (pause worker tick to inspect queued turn)
+    hub.worker.tick = () => {};
+    const t = hub.createTask({ text: 'Build a hello script', agent: 'maker', mode: 'task' });
+    hub.conversation.afterWorkRun(t, { status: 'done', agentText: 'Built hello.js', runNo: 1 });
+    const buzzChat = hub.store.list().find((x) => x.kind === 'chat' && x.agent === 'buzz' && x.room === 'team');
+    assert.ok(buzzChat, 'Buzz chat task was queued for work action');
+    assert.equal(buzzChat.turn.actionComment, true);
+
+    // Ensure Buzz does NOT comment on Buzz's own action
+    const beforeTrigger = buzzChat.turn.trigger;
+    hub.conversation.queueActionComment('team', 'm_self', 'buzz');
+    assert.equal(hub.store.get(buzzChat.id).turn.trigger, beforeTrigger);
+  } finally {
+    hub.stop();
+  }
+});
+
+test('cloud handler (Vercel/Cloudflare): access key gate, setup, and end-to-end chat + Buzz commentary', async () => {
+  // Without access key -> health & state work
+  const health = await handleCloudRequest(new Request('https://example.workers.dev/api/health'), { GEMINI_API_KEY: 'gk' });
+  assert.equal(health.status, 200);
+  const hJson = await health.json();
+  assert.equal(hJson.mode, 'cloud');
+  assert.equal(hJson.providers.gemini.configured, true);
+
+  // Access key gate
+  const locked = await handleCloudRequest(new Request('https://example.workers.dev/api/state'), { MYAGENTS_ACCESS_KEY: 'secret123' });
+  assert.equal(locked.status, 401);
+
+  const login = await handleCloudRequest(
+    new Request('https://example.workers.dev/api/auth/login', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ key: 'secret123' }),
+    }),
+    { MYAGENTS_ACCESS_KEY: 'secret123' },
+  );
+  assert.equal(login.status, 200);
+  const cookie = login.headers.get('set-cookie').split(';')[0];
+
+  // Setup custom team in cloud
+  const setupRes = await handleCloudRequest(
+    new Request('https://example.workers.dev/api/setup', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', cookie },
+      body: JSON.stringify({ team_name: 'CloudTeam', use_defaults: true, provider: 'openai', tier: 'paid', max_output_tokens: 8192 }),
+    }),
+    { MYAGENTS_ACCESS_KEY: 'secret123', OPENAI_API_KEY: 'sk-test' },
+  );
+  assert.equal(setupRes.status, 200);
+  const setupData = await setupRes.json();
+  assert.equal(setupData.setup.completed, true);
+  assert.equal(setupData.agents.length, 4);
+
+  // Mock global fetch for OpenAI chat + Buzz commentary
+  const origFetch = globalThis.fetch;
+  let calls = 0;
+  globalThis.fetch = async (url, init) => {
+    calls++;
+    const body = JSON.parse(init.body);
+    assert.ok(body.max_tokens <= 8192);
+    const reply = calls === 1 ? 'On it! Here is your complete solution.' : 'Boom! Chief shipped that faster than my coffee cooled! ☕✨';
+    return new Response(JSON.stringify({ choices: [{ message: { content: reply } }], usage: { prompt_tokens: 10, completion_tokens: 15, total_tokens: 25 } }), {
+      status: 200,
+      headers: { 'content-type': 'application/json' },
+    });
+  };
+  try {
+    const msgRes = await handleCloudRequest(
+      new Request('https://example.workers.dev/api/rooms/team/messages', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', cookie },
+        body: JSON.stringify({ text: 'Write a quick hello world in JS' }),
+      }),
+      { MYAGENTS_ACCESS_KEY: 'secret123', OPENAI_API_KEY: 'sk-test' },
+    );
+    assert.equal(msgRes.status, 201);
+    const msgData = await msgRes.json();
+    const froms = msgData.messages.map((m) => m.from);
+    assert.ok(froms.includes('chief'), 'Chief replied');
+    assert.ok(froms.includes('buzz'), 'Buzz commented with fun');
+  } finally {
+    globalThis.fetch = origFetch;
+  }
+});

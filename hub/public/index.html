@@ -1,0 +1,23 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="hub-token" content="%%HUB_TOKEN%%">
+  <meta name="color-scheme" content="light dark">
+  <title>MyAgents</title>
+  <link rel="icon" href="/favicon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="/style.css">
+</head>
+<body>
+  <header id="mobilebar"><button id="nav-toggle" class="btn ghost small" aria-label="Menu">☰</button><span id="mobiletitle">MyAgents</span></header>
+  <div id="app">
+    <aside id="sidebar" aria-label="Navigation"></aside>
+    <main id="main" tabindex="-1"></main>
+  </div>
+  <div id="drawer-backdrop" hidden></div>
+  <aside id="drawer" hidden aria-label="File viewer"></aside>
+  <div id="toasts" aria-live="polite"></div>
+  <script type="module" src="/app.js"></script>
+</body>
+</html>

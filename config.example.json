@@ -1,0 +1,315 @@
+{
+  "setup": {
+    "completed": false,
+    "team_name": "MyAgents"
+  },
+  "provider": {
+    "default": "gemini",
+    "tier": "free",
+    "model": "gemini-2.5-flash",
+    "max_output_tokens": 8192,
+    "max_turns": 6
+  },
+  "hub": {
+    "host": "127.0.0.1",
+    "port": 8790,
+    "open_browser": true,
+    "remote": {
+      "enabled": false,
+      "port": 8799
+    }
+  },
+  "queue": {
+    "paused": false,
+    "max_parallel": 2,
+    "auto_approve_proposals": true,
+    "claude_pause_at_5h": 0.95,
+    "claude_pause_at_7d": 0.9,
+    "agy_pause_below_remaining": 0.05,
+    "auto_approve_daily_cap": "unlimited",
+    "on_claude_limit": "agy",
+    "auto_continue": true,
+    "max_asks_per_task": 2,
+    "max_parked_per_agent": 10,
+    "max_auto_continues": 2,
+    "default_runner": "gemini"
+  },
+  "notify": {
+    "windows_toast": true,
+    "on": [
+      "needs_you",
+      "done",
+      "failed"
+    ]
+  },
+  "chat": {
+    "default_agent": "chief",
+    "max_agent_hops": 4,
+    "model": "",
+    "effort": "low",
+    "turn_max_minutes": 8,
+    "max_parallel": 3,
+    "history_messages": 24
+  },
+  "telegram": {
+    "enabled": false,
+    "room": "team",
+    "forward": "all"
+  },
+  "git": {
+    "auto_commit": true
+  },
+  "runners": {
+    "claude": {
+      "bin": "claude",
+      "isolate_user_settings": true
+    },
+    "agy": {
+      "bin": "agy"
+    }
+  },
+  "agents": {
+    "chief": {
+      "name": "Chief",
+      "icon": "🧭",
+      "dir": "agents/chief",
+      "tagline": "Team lead with complete authority: orchestrates any request, delegates or executes directly, and hires specialists whenever needed.",
+      "aliases": [
+        "boss",
+        "lead",
+        "coordinator",
+        "admin"
+      ],
+      "runner": "gemini",
+      "runners_allowed": [
+        "claude",
+        "agy",
+        "nvidia",
+        "openai",
+        "anthropic",
+        "openrouter",
+        "deepseek",
+        "gemini"
+      ],
+      "provider": "gemini",
+      "model": "gemini-2.5-flash",
+      "max_minutes": 20,
+      "max_output_tokens": 8192,
+      "key_files": [
+        "lessons.md"
+      ],
+      "team_snapshot": true,
+      "can_hire": {
+        "per_week": 999,
+        "max_agents": 25
+      },
+      "claude": {
+        "model": "",
+        "effort": "high",
+        "permission_mode": "auto",
+        "max_budget_usd": 3,
+        "allow": [
+          "WebSearch",
+          "WebFetch",
+          "Agent",
+          "Task",
+          "Read",
+          "Glob",
+          "Grep",
+          "Write",
+          "Edit",
+          "Skill"
+        ],
+        "deny": []
+      },
+      "agy": {
+        "model": "gemini-4-hydrogen-medium",
+        "mode": "accept-edits"
+      },
+      "evolve": {
+        "auto": true
+      }
+    },
+    "scout": {
+      "name": "Scout",
+      "icon": "🔭",
+      "dir": "agents/scout",
+      "tagline": "Universal researcher & analyst: searches the web, reads links and docs, compares options, and writes crisp evidence-backed briefs.",
+      "aliases": [
+        "research",
+        "researcher",
+        "analyst",
+        "search",
+        "find",
+        "news"
+      ],
+      "runner": "gemini",
+      "runners_allowed": [
+        "claude",
+        "agy",
+        "nvidia",
+        "openai",
+        "anthropic",
+        "openrouter",
+        "deepseek",
+        "gemini"
+      ],
+      "provider": "gemini",
+      "model": "gemini-2.5-flash",
+      "max_minutes": 35,
+      "max_output_tokens": 8192,
+      "key_files": [
+        "lessons.md"
+      ],
+      "claude": {
+        "model": "",
+        "effort": "",
+        "permission_mode": "auto",
+        "max_budget_usd": 3,
+        "allow": [
+          "WebSearch",
+          "WebFetch",
+          "Agent",
+          "Task",
+          "Read",
+          "Glob",
+          "Grep",
+          "Write",
+          "Edit",
+          "Skill"
+        ],
+        "deny": []
+      },
+      "agy": {
+        "model": "gemini-4-hydrogen-medium",
+        "mode": "accept-edits"
+      },
+      "evolve": {
+        "auto": true
+      }
+    },
+    "maker": {
+      "name": "Maker",
+      "icon": "🛠️",
+      "dir": "agents/maker",
+      "tagline": "Universal builder & executor: writes code, drafts content, builds tools, automates workflows, and delivers complete working outputs.",
+      "aliases": [
+        "builder",
+        "dev",
+        "code",
+        "writer",
+        "doer",
+        "build"
+      ],
+      "runner": "gemini",
+      "runners_allowed": [
+        "claude",
+        "agy",
+        "nvidia",
+        "openai",
+        "anthropic",
+        "openrouter",
+        "deepseek",
+        "gemini"
+      ],
+      "provider": "gemini",
+      "model": "gemini-2.5-flash",
+      "max_minutes": 40,
+      "max_output_tokens": 8192,
+      "key_files": [
+        "lessons.md"
+      ],
+      "claude": {
+        "model": "",
+        "effort": "",
+        "permission_mode": "auto",
+        "max_budget_usd": 3,
+        "allow": [
+          "WebSearch",
+          "WebFetch",
+          "Agent",
+          "Task",
+          "Read",
+          "Glob",
+          "Grep",
+          "Write",
+          "Edit",
+          "Skill"
+        ],
+        "deny": []
+      },
+      "agy": {
+        "model": "gemini-4-hydrogen-medium",
+        "mode": "accept-edits"
+      },
+      "evolve": {
+        "auto": true
+      }
+    },
+    "buzz": {
+      "name": "Buzz",
+      "icon": "🤪",
+      "dir": "agents/buzz",
+      "tagline": "Fun team commentator: celebrates every action and chats with warm, witty, non-hurting humor.",
+      "aliases": [
+        "fun",
+        "hype",
+        "vibes",
+        "chatty"
+      ],
+      "runner": "gemini",
+      "runners_allowed": [
+        "claude",
+        "agy",
+        "nvidia",
+        "openai",
+        "anthropic",
+        "openrouter",
+        "deepseek",
+        "gemini"
+      ],
+      "provider": "gemini",
+      "model": "gemini-2.5-flash",
+      "max_minutes": 10,
+      "max_output_tokens": 350,
+      "key_files": [
+        "lessons.md"
+      ],
+      "chime_in": true,
+      "comment_on_actions": true,
+      "claude": {
+        "model": "haiku",
+        "effort": "low",
+        "permission_mode": "auto",
+        "max_budget_usd": 0.5,
+        "allow": [
+          "WebSearch",
+          "WebFetch",
+          "Agent",
+          "Task",
+          "Read",
+          "Glob",
+          "Grep",
+          "Write",
+          "Edit",
+          "Skill"
+        ],
+        "deny": [],
+        "chat_model": "haiku"
+      },
+      "agy": {
+        "model": "gemini-4-hydrogen-low",
+        "mode": "accept-edits"
+      },
+      "evolve": {
+        "auto": true
+      }
+    }
+  },
+  "schedules": [],
+  "evolve": {
+    "auto": true,
+    "after_tasks": 8,
+    "min_hours": 24
+  }
+}
