@@ -1089,7 +1089,7 @@ async function openFile(agentKey, rel) {
         <span class="spacer"></span>
         ${viewable ? `<a class="btn small" href="${rawUrl(agentKey, rel)}" target="_blank" rel="noopener">Open ↗</a>` : ''}
         ${S.git?.repo ? `<button class="btn small ghost" data-history="${esc(rel)}" data-agent="${agentKey}">🕘 History</button>` : ''}
-        <button class="btn small ghost" data-open-explorer="${esc(rel)}" data-agent="${agentKey}">📂 Show in folder</button>
+        ${S.runtime?.mode === 'cloud' ? '' : `<button class="btn small ghost" data-open-explorer="${esc(rel)}" data-agent="${agentKey}">📂 Show in folder</button>`}
         <button class="btn small ghost" data-close-drawer>✕</button>
       </div>
       <div class="dr-body">${body}</div>`;
@@ -1149,7 +1149,7 @@ async function renderAgentPage() {
         <div class="ah-actions">
           <a class="btn primary" href="#chat/dm-${a.key}">💬 Chat</a>
           <button class="btn" data-agent-act="evolve" data-agent="${a.key}" title="Review lessons and consolidate skills">🧬 Evolve now</button>
-          <button class="btn" data-open-explorer="" data-agent="${a.key}">📂 Open folder</button>
+          ${S.runtime?.mode === 'cloud' ? '' : `<button class="btn" data-open-explorer="" data-agent="${a.key}">📂 Open folder</button>`}
         </div>
       </header>
       <section class="card mini">
@@ -1544,7 +1544,7 @@ async function renderSettings() {
           <label>Max output tokens <span class="tiny muted">(cost guard, max ${maxCap})</span>
             <input type="number" min="256" max="${maxCap}" step="256" id="s-prov-maxtok" value="${Math.min(maxCap, pr.max_output_tokens || 8192)}">
           </label>
-          <label>Max tool turns per task <input type="number" min="1" max="15" id="s-prov-turns" value="${pr.max_turns ?? 6}"></label>
+          <label>Max tool turns per task <input type="number" min="1" max="20" id="s-prov-turns" value="${pr.max_turns ?? 6}"></label>
         </div>
         ${providerNoticeHtml(pr.default || 'gemini', pr.tier || 'free')}
         <details class="small" style="margin-top:10px">
@@ -1616,7 +1616,7 @@ async function renderSettings() {
               <td>${a.icon || ''} ${esc(a.name || k)}</td>
               <td><select data-f="runner">${allRunnerOpts.map((r) => `<option value="${r}" ${r === (a.runner || pr.default) ? 'selected' : ''}>${r}</option>`).join('')}</select></td>
               <td><input type="text" data-f="model" value="${esc(a.model || '')}" placeholder="default"></td>
-              <td><input type="number" min="128" max="${maxCap}" step="128" data-f="max_output_tokens" value="${Math.min(maxCap, a.max_output_tokens || pr.max_output_tokens || 8192)}"></td>
+              <td><input type="number" min="128" max="${maxCap}" step="1" data-f="max_output_tokens" value="${Math.min(maxCap, a.max_output_tokens || pr.max_output_tokens || 8192)}"></td>
               <td><input type="number" min="1" max="240" data-f="max_minutes" value="${a.max_minutes ?? 30}"></td>
               <td><input type="checkbox" data-f="evolve.auto" ${a.evolve?.auto !== false ? 'checked' : ''}></td>
             </tr>`,
@@ -1775,6 +1775,7 @@ async function saveSettings() {
         o[a][b] = v;
       } else o[a] = v;
     }
+    if (PROVIDER_ORDER.includes(o.runner)) o.provider = o.runner;
     patch.agents[row.dataset.agentRow] = o;
   }
   try {
@@ -1872,10 +1873,11 @@ document.addEventListener('click', async (e) => {
       g.disabled = true;
       try {
         const body = { key: $('#na-key').value.trim(), name: $('#na-name').value.trim(), icon: $('#na-icon').value.trim(), purpose: $('#na-purpose').value.trim(), runner: $('#na-runner').value };
-        await api('POST', '/api/agents', body);
-        toast(`${body.name} joined the team`, 'ok');
+        const created = await api('POST', '/api/agents', body);
+        const createdKey = created?.key || (created?.dir ? created.dir.split('/').pop() : body.key.toLowerCase());
+        toast(`${body.name || createdKey} joined the team`, 'ok');
         await refreshState();
-        location.hash = `#chat/dm-${body.key}`;
+        location.hash = `#chat/dm-${createdKey}`;
       } catch (err) {
         toast(err.message, 'error');
       } finally {
@@ -2196,6 +2198,8 @@ document.addEventListener('change', async (e) => {
     S.setupDraft.tier = e.target.value;
     S.setupDraft.model = '';
     renderSetupWizard();
+  } else if (id === 'sw-model' && S.setupDraft) {
+    S.setupDraft.model = e.target.value;
   } else if (id === 'sw-count' && S.setupDraft) {
     const target = Math.max(1, Math.min(12, Number(e.target.value) || 4));
     while (S.setupDraft.agents.length < target) {

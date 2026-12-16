@@ -10,6 +10,8 @@ import {
   resolveMaxOutputTokens,
   providerStatusSummary,
   runAgentLoop,
+  safeWebFetch,
+  timingSafeEqualStr,
 } from './providers.mjs';
 import {
   DEFAULT_TEAM_NAME,
@@ -184,17 +186,23 @@ function parseCookies(header) {
   return out;
 }
 
+const AUTH_MAX_AGE_MS = 30 * 86400000;
+
 async function isAuthorized(req, env = {}) {
   const accessKey = String(env.MYAGENTS_ACCESS_KEY || '').trim();
   if (!accessKey) return true;
   const headerKey = String(req.headers.get('x-access-key') || '').trim();
-  if (headerKey && headerKey === accessKey) return true;
+  if (headerKey && timingSafeEqualStr(headerKey, accessKey)) return true;
   const cookie = parseCookies(req.headers.get('cookie')).myagents_auth;
   if (!cookie) return false;
   const [payload, sig] = cookie.split('.');
   if (!payload || !sig) return false;
+  const m = payload.match(/^ok_(\d+)$/);
+  if (!m) return false;
+  const age = Date.now() - Number(m[1]);
+  if (!Number.isFinite(age) || age < -60000 || age > AUTH_MAX_AGE_MS) return false;
   const expected = await hmacHex(accessKey, payload);
-  return sig === expected;
+  return timingSafeEqualStr(sig, expected);
 }
 
 // ---------------------------------------------------------------- Helpers
@@ -299,27 +307,16 @@ function ensureRoomsExist(state) {
   state.rooms = rooms;
 }
 
-function isPublicHttpUrl(raw) {
-  let u;
-  try {
-    u = new URL(String(raw || '').trim());
-  } catch {
-    return false;
-  }
-  if (!/^https?:$/i.test(u.protocol)) return false;
-  const host = u.hostname.toLowerCase().replace(/^\[|\]$/g, '');
-  if (host === 'localhost' || host.endsWith('.localhost') || /^127\./.test(host) || host === '::1' || host === '0.0.0.0') return false;
-  if (/^(10\.|192\.168\.|169\.254\.|172\.(1[6-9]|2\d|3[01])\.)/.test(host)) return false;
-  return !/\.(local|lan|home\.arpa|internal|intranet)$/i.test(host);
+function sanitizeCloudRelPath(raw) {
+  const rel = String(raw || '').replace(/\\/g, '/').replace(/^\/+/, '').trim();
+  if (!rel || rel.length > 200) return null;
+  const segs = rel.split('/');
+  if (segs.some((s) => !s || s === '.' || s === '..' || s === '__proto__' || s === 'constructor' || s === 'prototype')) return null;
+  return segs.join('/');
 }
 
-function stripHtml(html) {
-  return String(html || '')
-    .replace(/<script[\s\S]*?<\/script>/gi, ' ')
-    .replace(/<style[\s\S]*?<\/style>/gi, ' ')
-    .replace(/<[^>]+>/g, ' ')
-    .replace(/\s+/g, ' ')
-    .trim();
+function isPlainObj(v) {
+  return v !== null && typeof v === 'object' && !Array.isArray(v);
 }
 
 // ---------------------------------------------------------------- Cloud Agent Execution
@@ -469,29 +466,30 @@ async function executeCloudAgent(state, env, { agentKey, prompt, mode = 'task', 
 
   const executeTool = tools.length
     ? async (name, args) => {
-        if (name === 'workspace_read') return truncate(agentFiles[String(args.path || '')] || '(file not found)', 12000);
+        if (name === 'workspace_read') {
+          const p = sanitizeCloudRelPath(args.path);
+          if (!p || !Object.hasOwn(agentFiles, p)) return '(file not found)';
+          return truncate(agentFiles[p], 12000);
+        }
         if (name === 'workspace_write') {
-          const p = String(args.path || 'outputs/note.md').replace(/^[/\\]+/, '');
+          const p = sanitizeCloudRelPath(args.path || 'outputs/note.md');
+          if (!p) return 'Blocked: invalid workspace path.';
           agentFiles[p] = String(args.content ?? '');
           return `Saved ${p} (${agentFiles[p].length} chars).`;
         }
         if (name === 'workspace_list') return Object.keys(agentFiles).join('\n') || '(empty)';
         if (name === 'web_fetch') {
-          const url = String(args.url || '').trim();
-          if (!isPublicHttpUrl(url)) return 'Blocked: only public http(s) URLs are allowed.';
-          const r = await fetch(url, { headers: { 'user-agent': 'MyAgents/1.0' } });
-          const txt = await r.text();
-          return truncate(/html/i.test(r.headers.get('content-type') || '') ? stripHtml(txt) : txt, 10000);
+          return safeWebFetch(args.url, { maxChars: 10000 });
         }
         if (name === 'delegate_task') {
           const target = String(args.agent || '').toLowerCase();
-          if (!cfg.agents[target]) return `Unknown agent "${target}".`;
+          if (!Object.hasOwn(cfg.agents, target)) return `Unknown agent "${target}".`;
           delegated.push({ agent: target, title: args.title || `Task from ${agentCfg.name}`, input: String(args.input || '') });
           return `Scheduled delegation to @${target}.`;
         }
         if (name === 'hire_agent' && agentCfg.can_hire) {
           const key = slugifyAgentKey(args.key || args.name);
-          if (cfg.agents[key]) return `Agent @${key} already exists.`;
+          if (Object.hasOwn(cfg.agents, key)) return `Agent @${key} already exists.`;
           const spec = { key, name: String(args.name || key).slice(0, 40), icon: String(args.icon || '🤖').slice(0, 8), purpose: String(args.purpose || '').slice(0, 500) };
           cfg.agents[key] = buildAgentConfigEntry(spec, { runner: providerId, provider: providerId, tier, model });
           state.files[key] = { 'AGENTS.md': buildManual(spec), 'modes.md': buildModes(), 'lessons.md': `# Lessons (${spec.name})\n\n` };
@@ -562,7 +560,7 @@ export async function handleCloudRequest(req, env = {}) {
     const body = await req.json().catch(() => ({}));
     const expected = String(env.MYAGENTS_ACCESS_KEY || '').trim();
     if (!expected) return jsonRes({ ok: true });
-    if (String(body.key || '').trim() !== expected) return jsonRes({ error: 'Invalid access key' }, 401);
+    if (!timingSafeEqualStr(String(body.key || '').trim(), expected)) return jsonRes({ error: 'Invalid access key' }, 401);
     const payload = `ok_${Date.now()}`;
     const sig = await hmacHex(expected, payload);
     const secure = url.protocol === 'https:' ? '; Secure' : '';
@@ -595,8 +593,15 @@ export async function handleCloudRequest(req, env = {}) {
 
   if (p === '/api/sync' && method === 'POST') {
     const body = await req.json().catch(() => ({}));
-    if (body?.state?.config?.agents && !hasKvConfigured(env)) {
-      state = body.state;
+    if (isPlainObj(body?.state) && isPlainObj(body.state.config) && isPlainObj(body.state.config.agents) && Object.keys(body.state.config.agents).length && !hasKvConfigured(env)) {
+      state = {
+        version: VERSION,
+        config: body.state.config,
+        meText: typeof body.state.meText === 'string' ? body.state.meText : DEFAULT_ME_TEMPLATE,
+        rooms: Array.isArray(body.state.rooms) ? body.state.rooms : [],
+        tasks: Array.isArray(body.state.tasks) ? body.state.tasks : [],
+        files: isPlainObj(body.state.files) ? body.state.files : {},
+      };
       ensureRoomsExist(state);
       await saveCloudState(state, env);
     }
@@ -613,12 +618,13 @@ export async function handleCloudRequest(req, env = {}) {
 
   if (p === '/api/providers' && method === 'POST') {
     const body = await req.json().catch(() => ({}));
-    if (body.provider) {
+    if (isPlainObj(body.provider)) {
       const pr = state.config.provider || {};
       if (isApiProvider(body.provider.default)) pr.default = body.provider.default;
       if (['free', 'paid'].includes(body.provider.tier)) pr.tier = body.provider.tier;
       if (typeof body.provider.model === 'string') pr.model = body.provider.model.trim();
       if (body.provider.max_output_tokens) pr.max_output_tokens = resolveMaxOutputTokens(body.provider.max_output_tokens, env);
+      if (Number.isFinite(Number(body.provider.max_turns))) pr.max_turns = Math.max(1, Math.min(20, Math.round(Number(body.provider.max_turns))));
       state.config.provider = pr;
       await saveCloudState(state, env);
     }
@@ -670,23 +676,33 @@ export async function handleCloudRequest(req, env = {}) {
   if (p === '/api/config' && method === 'POST') {
     const body = await req.json().catch(() => ({}));
     const c = state.config;
-    if (body.provider) {
+    if (isPlainObj(body.provider)) {
       c.provider ||= {};
       if (isApiProvider(body.provider.default)) c.provider.default = body.provider.default;
       if (['free', 'paid'].includes(body.provider.tier)) c.provider.tier = body.provider.tier;
       if (typeof body.provider.model === 'string') c.provider.model = body.provider.model.trim();
       if (body.provider.max_output_tokens) c.provider.max_output_tokens = resolveMaxOutputTokens(body.provider.max_output_tokens, env);
+      if (Number.isFinite(Number(body.provider.max_turns))) c.provider.max_turns = Math.max(1, Math.min(20, Math.round(Number(body.provider.max_turns))));
     }
-    if (body.chat) {
-      c.chat = { ...(c.chat || {}), ...body.chat };
+    if (isPlainObj(body.chat)) {
+      c.chat ||= {};
+      if (Number.isFinite(Number(body.chat.max_agent_hops))) c.chat.max_agent_hops = Math.max(0, Math.min(10, Math.round(Number(body.chat.max_agent_hops))));
+      if (typeof body.chat.default_agent === 'string' && Object.hasOwn(c.agents, body.chat.default_agent)) c.chat.default_agent = body.chat.default_agent;
+      if (typeof body.chat.model === 'string') c.chat.model = body.chat.model.trim();
+      if (['low', 'medium', 'high'].includes(body.chat.effort)) c.chat.effort = body.chat.effort;
     }
-    if (body.agents && typeof body.agents === 'object') {
+    if (isPlainObj(body.agents)) {
       for (const [k, patch] of Object.entries(body.agents)) {
-        if (!c.agents[k]) continue;
-        if (patch.runner) c.agents[k].runner = patch.runner;
+        if (!Object.hasOwn(c.agents, k) || !isPlainObj(patch)) continue;
+        if (typeof patch.runner === 'string' && isApiProvider(patch.runner)) {
+          c.agents[k].runner = patch.runner;
+          if (!patch.provider) c.agents[k].provider = patch.runner;
+        }
         if (patch.provider && isApiProvider(patch.provider)) c.agents[k].provider = patch.provider;
         if (typeof patch.model === 'string') c.agents[k].model = patch.model;
         if (patch.max_output_tokens) c.agents[k].max_output_tokens = resolveMaxOutputTokens(patch.max_output_tokens, env);
+        if (Number.isFinite(Number(patch.max_minutes)) && Number(patch.max_minutes) >= 1 && Number(patch.max_minutes) <= 240) c.agents[k].max_minutes = Number(patch.max_minutes);
+        if (isPlainObj(patch.evolve) && 'auto' in patch.evolve) c.agents[k].evolve = { ...(c.agents[k].evolve || {}), auto: !!patch.evolve.auto };
       }
     }
     await saveCloudState(state, env);
@@ -696,31 +712,36 @@ export async function handleCloudRequest(req, env = {}) {
   if (p === '/api/agents' && method === 'POST') {
     const body = await req.json().catch(() => ({}));
     const key = slugifyAgentKey(body.key || body.name, Object.keys(state.config.agents).length + 1);
-    if (state.config.agents[key]) return jsonRes({ error: `Agent "${key}" already exists.` }, 409);
+    if (Object.hasOwn(state.config.agents, key)) return jsonRes({ error: `Agent "${key}" already exists.` }, 409);
     const spec = {
       key,
-      name: String(body.name || key).trim().slice(0, 40),
-      icon: String(body.icon || '🤖').trim().slice(0, 8),
+      name: String(body.name || key).trim().slice(0, 40) || key,
+      icon: String(body.icon || '🤖').trim().slice(0, 8) || '🤖',
       purpose: String(body.purpose || 'Help the user with any task autonomously.').trim().slice(0, 600),
     };
-    const prov = state.config.provider?.default || detectDefaultProvider(env);
+    const requestedRunner = typeof body.runner === 'string' && isApiProvider(body.runner) ? body.runner : '';
+    const prov = requestedRunner || state.config.provider?.default || detectDefaultProvider(env);
     state.config.agents[key] = buildAgentConfigEntry(spec, { runner: prov, provider: prov, tier: state.config.provider?.tier || 'free' });
     state.files[key] = { 'AGENTS.md': buildManual(spec), 'modes.md': buildModes(), 'lessons.md': `# Lessons (${spec.name})\n\n` };
     ensureRoomsExist(state);
     const team = state.rooms.find((r) => r.id === 'team');
     team?.messages.push({ id: uid('m'), room: 'team', from: 'hub', kind: 'system', at: nowIso(), text: `👋 ${spec.icon} **${spec.name}** (@${key}) joined the team: ${spec.purpose}` });
     await saveCloudState(state, env);
-    return jsonRes({ ...state.config.agents[key], _cloudState: state }, 201);
+    return jsonRes({ key, ...state.config.agents[key], _cloudState: state }, 201);
   }
 
   let m;
   if ((m = p.match(/^\/api\/agents\/([\w-]+)\/retire$/)) && method === 'POST') {
     const key = m[1];
-    if (!state.config.agents[key]) return jsonRes({ error: 'Unknown agent' }, 404);
+    if (!Object.hasOwn(state.config.agents, key)) return jsonRes({ error: 'Unknown agent' }, 404);
+    if (Object.keys(state.config.agents).length <= 1) return jsonRes({ error: 'Cannot retire the last remaining agent.' }, 400);
     const name = state.config.agents[key].name || key;
     delete state.config.agents[key];
     delete state.files[key];
     state.rooms = state.rooms.filter((r) => r.id !== `dm-${key}`);
+    if (state.config.chat?.default_agent === key) {
+      state.config.chat.default_agent = Object.hasOwn(state.config.agents, 'chief') ? 'chief' : Object.keys(state.config.agents)[0];
+    }
     const team = state.rooms.find((r) => r.id === 'team');
     team?.messages.push({ id: uid('m'), room: 'team', from: 'hub', kind: 'system', at: nowIso(), text: `👋 **${name}** (@${key}) retired from the team.` });
     await saveCloudState(state, env);
@@ -751,16 +772,16 @@ export async function handleCloudRequest(req, env = {}) {
     const keys = Object.keys(agents);
     const mentionMatches = [...text.matchAll(/@([a-z][\w-]*)/gi)].map((x) => x[1].toLowerCase());
     let targets = [];
-    if (room.kind === 'dm' && agents[room.agent]) targets = [room.agent];
+    if (room.kind === 'dm' && Object.hasOwn(agents, room.agent)) targets = [room.agent];
     else if (mentionMatches.includes('all')) targets = keys.filter((k) => !agents[k].chime_in);
     else {
       for (const mk of mentionMatches) {
-        if (agents[mk] && !targets.includes(mk)) targets.push(mk);
+        if (Object.hasOwn(agents, mk) && !targets.includes(mk)) targets.push(mk);
       }
     }
     if (!targets.length) {
       const def = state.config.chat?.default_agent;
-      targets = [agents[def] ? def : route(text, { agents: keys }).agent];
+      targets = [def && Object.hasOwn(agents, def) ? def : route(text, { agents: keys }).agent];
     }
 
     const history = room.messages.slice(-14).map((x) => `${x.from}: ${truncate(x.text, 600)}`).join('\n');
@@ -833,7 +854,7 @@ export async function handleCloudRequest(req, env = {}) {
     if (!text) return jsonRes({ error: 'Write a task first.' }, 400);
     const keys = Object.keys(state.config.agents || {});
     const r = route(text, { agents: keys });
-    const agentKey = body.agent && body.agent !== 'auto' && state.config.agents[body.agent] ? body.agent : r.agent;
+    const agentKey = body.agent && body.agent !== 'auto' && Object.hasOwn(state.config.agents || {}, body.agent) ? body.agent : r.agent;
     const mode = body.mode && body.mode !== 'auto' ? body.mode : inferMode(agentKey, text);
     const taskId = uid('t');
     const task = {
@@ -886,12 +907,20 @@ export async function handleCloudRequest(req, env = {}) {
     if (!text) return jsonRes({ error: 'Empty reply' }, 400);
     task.messages.push({ role: 'user', text, at: nowIso() });
     const history = task.messages.map((x) => `${x.role}: ${truncate(x.text, 1200)}`).join('\n\n');
-    const res = await executeCloudAgent(state, env, { agentKey: task.agent, prompt: history, mode: task.mode, isChat: false, byokKeys, roomId: task.room || 'team' });
-    const parsed = parseStatus(res.text);
-    task.status = parsed.status;
-    task.updated_at = nowIso();
-    task.messages.push({ role: 'agent', text: parsed.text, at: nowIso(), status: parsed.status });
-    task.activity = [...(task.activity || []), ...(res.activity || [])];
+    try {
+      const res = await executeCloudAgent(state, env, { agentKey: task.agent, prompt: history, mode: task.mode, isChat: false, byokKeys, roomId: task.room || 'team' });
+      const parsed = parseStatus(res.text);
+      task.status = parsed.status;
+      task.needs = parsed.needs;
+      task.updated_at = nowIso();
+      task.messages.push({ role: 'agent', text: parsed.text, at: nowIso(), status: parsed.status });
+      task.activity = [...(task.activity || []), ...(res.activity || [])];
+      task.runs = [...(task.runs || []), { n: (task.runs?.length || 0) + 1, runner: res.provider, ok: true, tokens: res.usage.totalTokens, finished_at: nowIso() }];
+    } catch (err) {
+      task.status = 'failed';
+      task.updated_at = nowIso();
+      task.messages.push({ role: 'system', text: err.message, at: nowIso() });
+    }
     await saveCloudState(state, env);
     return jsonRes({ ...task, _cloudState: state });
   }
@@ -913,7 +942,8 @@ export async function handleCloudRequest(req, env = {}) {
   }
 
   if ((m = p.match(/^\/api\/agents\/([\w-]+)\/tree$/)) && method === 'GET') {
-    const files = state.files?.[m[1]] || {};
+    if (!Object.hasOwn(state.config.agents || {}, m[1])) return jsonRes({ error: 'Unknown agent' }, 404);
+    const files = Object.hasOwn(state.files || {}, m[1]) ? state.files[m[1]] : {};
     const dir = String(url.searchParams.get('dir') || '').replace(/^\/+|\/+$/g, '');
     const entries = Object.keys(files)
       .filter((k) => !dir || k.startsWith(dir + '/'))
@@ -922,8 +952,10 @@ export async function handleCloudRequest(req, env = {}) {
   }
 
   if ((m = p.match(/^\/api\/agents\/([\w-]+)\/file$/)) && method === 'GET') {
-    const rel = url.searchParams.get('path') || '';
-    const content = state.files?.[m[1]]?.[rel];
+    if (!Object.hasOwn(state.config.agents || {}, m[1])) return jsonRes({ error: 'Unknown agent' }, 404);
+    const files = Object.hasOwn(state.files || {}, m[1]) ? state.files[m[1]] : null;
+    const rel = sanitizeCloudRelPath(url.searchParams.get('path') || '');
+    const content = files && rel && Object.hasOwn(files, rel) ? files[rel] : undefined;
     if (content === undefined) return jsonRes({ error: 'File not found' }, 404);
     return jsonRes({ path: rel, content, truncated: false, size: content.length, mtime: nowIso() });
   }

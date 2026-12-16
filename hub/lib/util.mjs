@@ -111,7 +111,7 @@ export const toPosix = (p) => String(p).split(path.sep).join('/');
 // them, otherwise a hub started from a Claude session would spawn confused nested sessions.
 const SESSION_ENV = /^(CLAUDECODE|CLAUDE_PID|CLAUDE_CODE_(CHILD_SESSION|ENTRYPOINT|MESSAGING_SOCKET|MESSAGING_TOKEN|SESSION_ATTENDED|SESSION_ID|SSE_PORT))$/;
 // The hub's own secrets never reach child processes (agents could read them from their environment).
-const HUB_SECRET_ENV = /^(TELEGRAM_BOT_TOKEN)$/i;
+const HUB_SECRET_ENV = /^(TELEGRAM_BOT_TOKEN|MYAGENTS_ACCESS_KEY)$/i;
 
 export function cleanChildEnv(extra = {}) {
   const env = {};

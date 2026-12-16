@@ -118,7 +118,7 @@ const hubAddress = (text, ports) =>
 /** A reason to stop this shell command, or null. */
 function shellTripwire(cmd, cwd, root, ports) {
   if (hubAddress(cmd, ports)) return `The hub's own API (this laptop, port ${ports.join('/')})${NOT_FOR_AGENTS}`;
-  if (/hub-token/i.test(cmd) || /PRASH_ROOT[}%)]?[\\/]+data\b/i.test(cmd)) return `The hub's private data folder (tokens, keys, approvals)${NOT_FOR_AGENTS}`;
+  if (/hub-token/i.test(cmd) || /(?:PRASH_ROOT|MYAGENTS_ROOT)[}%)]?[\\/]+data\b/i.test(cmd)) return `The hub's private data folder (tokens, keys, approvals)${NOT_FOR_AGENTS}`;
   const dataDir = path.join(root, 'data');
   const gitDir = path.join(root, '.git');
   const writes = SHELL_WRITES.test(cmd);

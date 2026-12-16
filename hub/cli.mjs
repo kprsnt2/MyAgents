@@ -1,14 +1,14 @@
 #!/usr/bin/env node
 // Command-line client for a running hub.
-//   node hub/cli.mjs say "<message>" [--room team|dm-learner|...]   talk in the team chat (@mention agents)
-//   node hub/cli.mjs room [team] [--limit 20]                       read the latest chat messages
-//   node hub/cli.mjs add "<link or text>" [--agent learner|bounty|career] [--mode m] [--runner claude|agy] [--model m] [--file path]...
-//   node hub/cli.mjs list [--status needs_you] [--agent career] [--limit 20]
+//   node hub/cli.mjs say "<message>" [--room team|dm-chief|...]   talk in the team chat (@mention agents)
+//   node hub/cli.mjs room [team] [--limit 20]                      read the latest chat messages
+//   node hub/cli.mjs add "<link or text>" [--agent chief|scout|maker|buzz] [--mode m] [--runner gemini|claude|agy] [--model m] [--file path]...
+//   node hub/cli.mjs list [--status needs_you] [--agent chief] [--limit 20]
 //   node hub/cli.mjs show <taskId>
 //   node hub/cli.mjs reply <taskId> "<message>"
 //   node hub/cli.mjs approve|dismiss|cancel|retry|done <taskId>   (approve also starts a parked task now)
 //   node hub/cli.mjs status
-//   node hub/cli.mjs retire <agent>                                  remove an agent that Chief hired
+//   node hub/cli.mjs retire <agent>                                remove an agent that Chief hired
 import fs from 'node:fs';
 import path from 'node:path';
 import { DEFAULT_ROOT, readJson, readText } from './lib/util.mjs';
@@ -67,10 +67,28 @@ if (!token && cmd && cmd !== 'help') {
   process.exit(2);
 }
 
+function readAttachments(files) {
+  return files.map((f) => {
+    if (!fs.existsSync(f)) {
+      console.error(`File not found: ${f}`);
+      process.exit(1);
+    }
+    return { name: path.basename(f), data: fs.readFileSync(f).toString('base64') };
+  });
+}
+
+function requireArg(val, usage) {
+  if (!val) {
+    console.error(`Missing argument. Usage: ${usage}`);
+    process.exit(1);
+  }
+  return val;
+}
+
 switch (cmd) {
   case 'say': {
     const room = opts.room || 'team';
-    const attachments = opts.file.map((f) => ({ name: path.basename(f), data: fs.readFileSync(f).toString('base64') }));
+    const attachments = readAttachments(opts.file);
     const m = await call('POST', `/api/rooms/${encodeURIComponent(room)}/messages`, { text: pos.join(' '), attachments, via: 'cli' });
     const handled = (m.handled || []).map((h) => (h.kind === 'work' ? `${h.agent} started task ${h.task}` : `${h.agent} will reply`));
     console.log(`Sent to #${room}.${handled.length ? ' ' + handled.join('; ') + '.' : ''}\nRead replies: node hub/cli.mjs room ${room}`);
@@ -89,7 +107,7 @@ switch (cmd) {
   }
   case 'add': {
     const text = pos.join(' ');
-    const attachments = opts.file.map((f) => ({ name: path.basename(f), data: fs.readFileSync(f).toString('base64') }));
+    const attachments = readAttachments(opts.file);
     const t = await call('POST', '/api/tasks', { text, agent: opts.agent, mode: opts.mode, runner: opts.runner, model: opts.model, attachments, source: 'cli' });
     console.log(`Queued ${line(t)}\nOpen: ${base}/#task/${t.id}`);
     break;
@@ -104,14 +122,16 @@ switch (cmd) {
     break;
   }
   case 'show': {
-    const { task } = await call('GET', `/api/tasks/${pos[0]}`);
+    const id = requireArg(pos[0], 'node hub/cli.mjs show <taskId>');
+    const { task } = await call('GET', `/api/tasks/${encodeURIComponent(id)}`);
     console.log(line(task));
     for (const m of task.messages) console.log(`\n--- ${m.role} · ${m.at}\n${m.text}`);
     if (task.files.length) console.log(`\nFiles: ${task.files.join(', ')}`);
     break;
   }
   case 'reply': {
-    const t = await call('POST', `/api/tasks/${pos[0]}/reply`, { text: pos.slice(1).join(' ') });
+    const id = requireArg(pos[0], 'node hub/cli.mjs reply <taskId> "<message>"');
+    const t = await call('POST', `/api/tasks/${encodeURIComponent(id)}/reply`, { text: pos.slice(1).join(' ') });
     console.log(`Queued follow-up: ${line(t)}`);
     break;
   }
@@ -120,13 +140,15 @@ switch (cmd) {
   case 'cancel':
   case 'retry':
   case 'done': {
-    const t = await call('POST', `/api/tasks/${pos[0]}/action`, { action: cmd, text: pos.slice(1).join(' ') });
+    const id = requireArg(pos[0], `node hub/cli.mjs ${cmd} <taskId>`);
+    const t = await call('POST', `/api/tasks/${encodeURIComponent(id)}/action`, { action: cmd, text: pos.slice(1).join(' ') });
     console.log(line(t));
     break;
   }
   case 'retire': {
-    await call('POST', `/api/agents/${encodeURIComponent(pos[0] || '')}/retire`);
-    console.log(`@${pos[0]} left the team (its folder is in agents/_retired/).`);
+    const agent = requireArg(pos[0], 'node hub/cli.mjs retire <agent>');
+    await call('POST', `/api/agents/${encodeURIComponent(agent)}/retire`);
+    console.log(`@${agent} left the team (its folder is in agents/_retired/).`);
     break;
   }
   case 'status': {

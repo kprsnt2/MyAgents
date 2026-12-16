@@ -4,6 +4,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { ensureDir, nowIso, isPlainObject } from './lib/util.mjs';
 import { buildManual, buildModes, buildAgentConfigEntry, buildTeamConfig, DEFAULT_ME_TEMPLATE } from './defaults.mjs';
+import { isApiProvider } from './providers.mjs';
 
 const RESERVED = new Set(['all', 'team', 'everyone', 'agents', 'user', 'hub', 'you', 'me', 'shared', 'data', 'constructor', 'prototype']);
 
@@ -48,8 +49,8 @@ export function scaffoldAgent(hub, { key, name, icon, purpose, runner, provider,
   scaffoldAgentFiles(hub.root, spec, { hiredBy, role, why });
 
   const next = JSON.parse(JSON.stringify(cfg));
-  const chosenProvider = provider || cfg.provider?.default || 'gemini';
-  const chosenRunner = runner || cfg.queue?.default_runner || chosenProvider || 'gemini';
+  const chosenRunner = runner || cfg.queue?.default_runner || cfg.provider?.default || 'gemini';
+  const chosenProvider = provider || (isApiProvider(chosenRunner) ? chosenRunner : cfg.provider?.default || 'gemini');
   next.agents[key] = {
     ...buildAgentConfigEntry(spec, {
       runner: chosenRunner,

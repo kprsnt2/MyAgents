@@ -425,7 +425,7 @@ code.key { font-size: 1.05em; padding: 4px 10px; letter-spacing: 0.05em; }
 }
 
 /* ---------- setup wizard & provider controls */
-.setup-wrap { max-width: 860px; margin: 0 auto; padding: 24px 20px 60px; height: 100vh; overflow-y: auto; display: flex; flex-direction: column; gap: 16px; }
+.setup-wrap { max-width: 860px; margin: 0 auto; padding: 24px 20px 60px; height: 100%; overflow-y: auto; display: flex; flex-direction: column; gap: 16px; }
 .setup-hero { display: flex; justify-content: space-between; align-items: center; gap: 16px; flex-wrap: wrap; }
 .setup-agents { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 12px; margin-top: 10px; }
 .setup-agent-card { border: 1px solid var(--border); border-radius: 10px; padding: 12px; background: var(--panel-2); display: flex; flex-direction: column; gap: 8px; }

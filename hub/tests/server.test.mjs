@@ -38,6 +38,15 @@ test('HTTP API: security checks, task creation, reply, files, tracker, SSE', asy
     assert.ok(page.text.includes(token) && !page.text.includes('%%HUB_TOKEN%%'));
     assert.match(page.headers['content-security-policy'], /script-src 'self'/);
 
+    const mdMod = await request(port, { path: '/lib/markdown.mjs' });
+    assert.equal(mdMod.status, 200);
+    assert.match(mdMod.text, /export function renderMarkdown/);
+    assert.doesNotMatch(mdMod.text, /\.\.\/public\/lib\/markdown\.mjs/);
+
+    const appJs = await request(port, { path: '/app.js' });
+    assert.equal(appJs.status, 200);
+    assert.match(appJs.text, /renderSetupWizard/);
+
     assert.equal((await request(port, { path: '/api/state' })).status, 401, 'token required');
     assert.equal((await request(port, { path: '/api/state', headers: { 'x-hub-token': 'wrong' } })).status, 401);
     assert.equal((await request(port, { path: '/api/state', headers: { ...auth, host: 'evil.example:80' } })).status, 421, 'DNS-rebinding host rejected');

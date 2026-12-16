@@ -143,12 +143,84 @@ export function isApiProvider(id) {
 
 /** Clamp requested output tokens against the configured/deployment cost ceiling (default 8192 = 8K). */
 export function resolveMaxOutputTokens(requested, cfgOrEnv = {}) {
-  const envCap = Number(cfgOrEnv.maxOutputCap || cfgOrEnv.MYAGENTS_MAX_OUTPUT_CAP || DEFAULT_MAX_OUTPUT_TOKENS);
-  const ceiling = Number.isFinite(envCap) && envCap >= MIN_OUTPUT_TOKENS ? Math.min(envCap, ABSOLUTE_MAX_OUTPUT_TOKENS) : DEFAULT_MAX_OUTPUT_TOKENS;
+  const caps = [cfgOrEnv.MYAGENTS_MAX_OUTPUT_CAP, cfgOrEnv.maxOutputCap]
+    .map((v) => Number(v))
+    .filter((v) => Number.isFinite(v) && v >= MIN_OUTPUT_TOKENS);
+  const rawCap = caps.length ? Math.min(...caps) : DEFAULT_MAX_OUTPUT_TOKENS;
+  const ceiling = Math.min(rawCap, ABSOLUTE_MAX_OUTPUT_TOKENS);
   const cfgDefault = Number(cfgOrEnv.maxOutputTokens || cfgOrEnv.MYAGENTS_MAX_OUTPUT_TOKENS || ceiling);
   const val = Number(requested || cfgDefault || ceiling);
   if (!Number.isFinite(val) || val <= 0) return ceiling;
   return Math.max(MIN_OUTPUT_TOKENS, Math.min(ceiling, Math.round(val)));
+}
+
+/** Constant-time string comparison (pure JS, works in Node, Vercel, Cloudflare Workers). */
+export function timingSafeEqualStr(a, b) {
+  const s1 = String(a ?? '');
+  const s2 = String(b ?? '');
+  const enc = new TextEncoder();
+  const b1 = enc.encode(s1);
+  const b2 = enc.encode(s2);
+  const len = Math.max(b1.length, b2.length);
+  let diff = b1.length ^ b2.length;
+  for (let i = 0; i < len; i++) {
+    diff |= (b1[i] || 0) ^ (b2[i] || 0);
+  }
+  return diff === 0 && b1.length > 0;
+}
+
+const PRIVATE_V4_HOSTS = [/^10\./, /^192\.168\./, /^172\.(1[6-9]|2\d|3[01])\./, /^169\.254\./, /^100\.(6[4-9]|[7-9]\d|1[01]\d|12[0-7])\./];
+
+/** True only for public http(s) URLs (blocks loopback, private, link-local, ULA, CGNAT, and internal hosts). */
+export function isPublicHttpUrl(raw) {
+  let u;
+  try {
+    u = new URL(String(raw || '').trim());
+  } catch {
+    return false;
+  }
+  if (!/^https?:$/i.test(u.protocol)) return false;
+  const host = u.hostname.toLowerCase().replace(/^\[|\]$/g, '').replace(/\.$/, '');
+  if (!host) return false;
+  if (host === 'localhost' || host.endsWith('.localhost') || /^127\./.test(host) || /^0\./.test(host) || host === '::1' || host === '::' || host === 'host.docker.internal') return false;
+  if (PRIVATE_V4_HOSTS.some((re) => re.test(host))) return false;
+  if (/^(fc|fd)[0-9a-f]{2}:/.test(host) || /^fe[89ab][0-9a-f]:/.test(host) || /^::ffff:/.test(host)) return false;
+  return !/\.(local|lan|home\.arpa|internal|intranet)$/i.test(host);
+}
+
+export function stripHtml(html) {
+  return String(html || '')
+    .replace(/<script[\s\S]*?<\/script>/gi, ' ')
+    .replace(/<style[\s\S]*?<\/style>/gi, ' ')
+    .replace(/<[^>]+>/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+/** Fetch a public http(s) URL safely, validating redirects against SSRF and enforcing a timeout. */
+export async function safeWebFetch(rawUrl, { fetchImpl = fetch, maxChars = 10000, timeoutMs = 15000, maxRedirects = 3 } = {}) {
+  let current = String(rawUrl || '').trim();
+  for (let hop = 0; hop <= maxRedirects; hop++) {
+    if (!isPublicHttpUrl(current)) return 'Blocked: only public http(s) URLs are allowed.';
+    const ctrl = typeof AbortController !== 'undefined' ? new AbortController() : null;
+    const timer = ctrl ? setTimeout(() => ctrl.abort(), timeoutMs) : null;
+    let res;
+    try {
+      res = await fetchImpl(current, { headers: { 'user-agent': 'MyAgents/1.0' }, redirect: 'manual', signal: ctrl?.signal });
+    } finally {
+      if (timer) clearTimeout(timer);
+    }
+    if (res.status >= 300 && res.status < 400) {
+      const loc = res.headers?.get?.('location');
+      if (!loc) return `Blocked: redirect without location (HTTP ${res.status}).`;
+      current = new URL(loc, current).toString();
+      continue;
+    }
+    const txt = await res.text();
+    const isHtml = /html/i.test(res.headers?.get?.('content-type') || '');
+    return (isHtml ? stripHtml(txt) : txt).slice(0, maxChars);
+  }
+  return 'Blocked: too many redirects.';
 }
 
 /** Resolve API key from environment object (`process.env` or Cloudflare `env`) or local secrets map. */
@@ -289,7 +361,9 @@ function toGeminiContents(messages) {
       const parts = [];
       if (m.content) parts.push({ text: String(m.content) });
       for (const tc of m.tool_calls || []) {
-        parts.push({ functionCall: { name: tc.name, args: tc.args || {} } });
+        const part = { functionCall: { name: tc.name, args: tc.args || {} } };
+        if (tc.thoughtSignature) part.thoughtSignature = tc.thoughtSignature;
+        parts.push(part);
       }
       if (parts.length) out.push({ role: 'model', parts });
     } else {
@@ -447,7 +521,12 @@ export function parseProviderResponse(format, data) {
         id: `gemini_call_${i}_${Date.now()}`,
         name: p.functionCall.name,
         args: p.functionCall.args || {},
+        ...(p.thoughtSignature ? { thoughtSignature: p.thoughtSignature } : {}),
       }));
+    const blockReason = data.promptFeedback?.blockReason || cand.finishReason;
+    if (!fallbackTexts.length && !toolCalls.length && ['SAFETY', 'RECITATION', 'PROHIBITED_CONTENT', 'BLOCKLIST', 'SPII'].includes(blockReason)) {
+      throw new Error(`Gemini blocked the response (${blockReason})`);
+    }
     const u = data.usageMetadata || {};
     return {
       text: fallbackTexts.join('\n').trim(),
@@ -481,9 +560,14 @@ export function parseProviderResponse(format, data) {
   };
 }
 
-export async function callProvider({ provider, apiKey, model, tier = 'free', system = '', messages = [], tools = [], maxOutputTokens = DEFAULT_MAX_OUTPUT_TOKENS, temperature = 0.7, fetchImpl = fetch, timeoutMs = 55000 } = {}) {
+export async function callProvider({ provider, apiKey, model, tier = 'free', system = '', messages = [], tools = [], maxOutputTokens = DEFAULT_MAX_OUTPUT_TOKENS, temperature = 0.7, fetchImpl = fetch, timeoutMs = 55000, signal = null } = {}) {
   const reqSpec = buildProviderRequest({ provider, apiKey, model, tier, system, messages, tools, maxOutputTokens, temperature });
   const ctrl = typeof AbortController !== 'undefined' ? new AbortController() : null;
+  const onAbort = () => ctrl?.abort();
+  if (signal) {
+    if (signal.aborted) ctrl?.abort();
+    else signal.addEventListener('abort', onAbort, { once: true });
+  }
   const timer = ctrl ? setTimeout(() => ctrl.abort(), timeoutMs) : null;
   try {
     const res = await fetchImpl(reqSpec.url, {
@@ -510,6 +594,7 @@ export async function callProvider({ provider, apiKey, model, tier = 'free', sys
     return { ...parsed, model: reqSpec.model, provider, maxOutputTokens: reqSpec.maxOutputTokens };
   } finally {
     if (timer) clearTimeout(timer);
+    if (signal) signal.removeEventListener?.('abort', onAbort);
   }
 }
 
@@ -531,6 +616,7 @@ export async function runAgentLoop({
   temperature = 0.7,
   onEvent = () => {},
   fetchImpl = fetch,
+  signal = null,
 } = {}) {
   const messages = [{ role: 'user', content: prompt }];
   const totals = { inputTokens: 0, outputTokens: 0, totalTokens: 0, turns: 0 };
@@ -538,6 +624,7 @@ export async function runAgentLoop({
   const turnsLimit = Math.max(1, Math.min(20, Number(maxTurns) || 6));
 
   for (let turn = 1; turn <= turnsLimit; turn++) {
+    if (signal?.aborted) throw new Error('Aborted');
     totals.turns = turn;
     // On the final turn, withhold tools so the model produces a clean final answer.
     const turnTools = turn < turnsLimit && executeTool ? tools : [];
@@ -552,6 +639,7 @@ export async function runAgentLoop({
       maxOutputTokens,
       temperature,
       fetchImpl,
+      signal,
     });
     totals.inputTokens += res.usage.inputTokens;
     totals.outputTokens += res.usage.outputTokens;

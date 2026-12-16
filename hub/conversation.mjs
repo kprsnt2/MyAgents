@@ -507,6 +507,8 @@ export class Conversation {
           });
         }
       }
+    } else {
+      this.release(t.room, chain, t.agent);
     }
     if (skillsChanged.length) this.postEvolution(t.room, t.agent, skillsChanged);
     store.update(t.id, (x) => {

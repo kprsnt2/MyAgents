@@ -12,12 +12,15 @@ import {
   resolveMaxOutputTokens,
   resolveApiKey,
   providerStatusSummary,
+  isPublicHttpUrl,
+  safeWebFetch,
+  timingSafeEqualStr,
 } from '../providers.mjs';
 import { buildTeamConfig, defaultAgentSpecs, STANDING_RULES } from '../defaults.mjs';
 import { createHub } from '../hub.mjs';
 import { applySetupToLocalHub } from '../scaffold.mjs';
 import { handleCloudRequest } from '../cloud-handler.mjs';
-import { makeConfig } from './helpers.mjs';
+import { makeConfig, makeRoot, waitFor, settled } from './helpers.mjs';
 
 test('providers: all 6 providers build requests, parse responses, and include free/paid training notices', () => {
   assert.deepEqual(API_PROVIDER_IDS.sort(), ['anthropic', 'deepseek', 'gemini', 'nvidia', 'openai', 'openrouter']);
@@ -220,5 +223,125 @@ test('cloud handler (Vercel/Cloudflare): access key gate, setup, and end-to-end 
     assert.ok(froms.includes('buzz'), 'Buzz commented with fun');
   } finally {
     globalThis.fetch = origFetch;
+  }
+});
+
+test('security & edge-case fixes: SSRF, Gemini thoughtSignature, cloud auth/prototype guards, and API cancellation', async () => {
+  // 1. Hard server cap is never overridden by a higher config cap
+  assert.equal(resolveMaxOutputTokens(8192, { MYAGENTS_MAX_OUTPUT_CAP: 2048, maxOutputCap: 8192 }), 2048);
+
+  // 2. Constant-time comparison
+  assert.equal(timingSafeEqualStr('abc123', 'abc123'), true);
+  assert.equal(timingSafeEqualStr('abc123', 'abc124'), false);
+  assert.equal(timingSafeEqualStr('', ''), false);
+
+  // 3. SSRF hardening & redirect blocking
+  for (const bad of [
+    'http://127.0.0.1:8790/',
+    'http://[::1]/',
+    'http://[::]/',
+    'http://[fd00::1]/',
+    'http://[fe80::1]/',
+    'http://[::ffff:127.0.0.1]/',
+    'http://100.64.0.1/',
+    'http://host.docker.internal/',
+    'http://localhost./',
+    'file:///etc/passwd',
+  ]) {
+    assert.equal(isPublicHttpUrl(bad), false, `should block ${bad}`);
+  }
+  assert.equal(isPublicHttpUrl('https://example.org/docs'), true);
+
+  const redirRes = await safeWebFetch('https://example.org/start', {
+    fetchImpl: async () => new Response(null, { status: 302, headers: { location: 'http://169.254.169.254/latest/meta-data/' } }),
+  });
+  assert.match(redirRes, /Blocked: only public http\(s\) URLs are allowed/);
+
+  // 4. Gemini thoughtSignature preservation & safety block handling
+  const gemSig = parseProviderResponse('gemini', {
+    candidates: [{ content: { parts: [{ functionCall: { name: 'web_fetch', args: { url: 'https://example.org' } }, thoughtSignature: 'sig_xyz' }] } }],
+  });
+  assert.equal(gemSig.toolCalls[0].thoughtSignature, 'sig_xyz');
+  const gemReq = buildProviderRequest({
+    provider: 'gemini',
+    apiKey: 'gk',
+    messages: [{ role: 'assistant', content: '', tool_calls: gemSig.toolCalls }],
+  });
+  assert.equal(gemReq.body.contents[0].parts[0].thoughtSignature, 'sig_xyz');
+  assert.throws(() => parseProviderResponse('gemini', { candidates: [{ finishReason: 'SAFETY' }] }), /SAFETY/);
+
+  // 5. Cloud handler prototype-key protection, auth expiry, max_turns, and last-agent guard
+  const env = { MYAGENTS_ACCESS_KEY: 'secret123', GEMINI_API_KEY: 'gk-test' };
+  const login = await handleCloudRequest(
+    new Request('https://example.workers.dev/api/auth/login', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ key: 'secret123' }),
+    }),
+    env,
+  );
+  const cookie = login.headers.get('set-cookie').split(';')[0];
+  await handleCloudRequest(
+    new Request('https://example.workers.dev/api/setup', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', cookie },
+      body: JSON.stringify({ use_defaults: true, provider: 'gemini' }),
+    }),
+    env,
+  );
+  // Prototype property leak blocked
+  const protoFile = await handleCloudRequest(new Request('https://example.workers.dev/api/agents/chief/file?path=toString', { headers: { cookie } }), env);
+  assert.equal(protoFile.status, 404);
+  // Prototype pollution in /api/config blocked + max_turns persisted
+  const cfgRes = await handleCloudRequest(
+    new Request('https://example.workers.dev/api/config', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', cookie },
+      body: JSON.stringify({ provider: { max_turns: 4 }, agents: { constructor: { runner: 'openai' }, scout: { runner: 'openai' } } }),
+    }),
+    env,
+  );
+  const cfgJson = await cfgRes.json();
+  assert.equal(cfgJson.provider.max_turns, 4);
+  assert.equal(Object.hasOwn(cfgJson.agents, 'constructor'), false);
+  assert.equal(cfgJson.agents.scout.provider, 'openai');
+  // Tampered/expired cookie payload rejected
+  const staleCookie = await handleCloudRequest(new Request('https://example.workers.dev/api/state', { headers: { cookie: 'myagents_auth=ok_0.deadbeef' } }), env);
+  assert.equal(staleCookie.status, 401);
+
+  // 6. Local Worker aborts in-flight API runner requests immediately on cancel
+  const root = makeRoot();
+  const cfg = makeConfig();
+  cfg.agents.learner.runner = 'gemini';
+  cfg.agents.learner.runners_allowed = ['gemini', 'claude', 'agy'];
+  const hub = createHub({ root, configOverride: cfg });
+  const origEnvKey = process.env.GEMINI_API_KEY;
+  const origFetch = globalThis.fetch;
+  process.env.GEMINI_API_KEY = 'gk-cancel-test';
+  let abortedObserved = false;
+  globalThis.fetch = (_url, init) =>
+    new Promise((_resolve, reject) => {
+      if (init?.signal?.aborted) {
+        abortedObserved = true;
+        return reject(new Error('Aborted'));
+      }
+      init?.signal?.addEventListener('abort', () => {
+        abortedObserved = true;
+        reject(new Error('Aborted'));
+      });
+    });
+  hub.worker.start(30);
+  try {
+    const t = hub.createTask({ text: 'Long running API task', agent: 'learner', mode: 'chat' });
+    await waitFor(() => hub.worker.runningIds().includes(t.id), { label: 'api run started' });
+    assert.equal(hub.worker.cancel(t.id), true);
+    const done = await waitFor(settled(hub, t.id), { label: 'api run cancelled' });
+    assert.equal(done.status, 'cancelled');
+    assert.equal(abortedObserved, true, 'AbortSignal aborted the in-flight fetch');
+  } finally {
+    globalThis.fetch = origFetch;
+    if (origEnvKey === undefined) delete process.env.GEMINI_API_KEY;
+    else process.env.GEMINI_API_KEY = origEnvKey;
+    hub.stop();
   }
 });

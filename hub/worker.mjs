@@ -6,7 +6,7 @@ import { spawn, spawnSync } from 'node:child_process';
 import { ensureDir, nowIso, readJson, readText, safeJoin, toPosix, truncate, cleanChildEnv, writeFileAtomic } from './lib/util.mjs';
 import { claudeArgs, agyArgs, createParser, runApiRunner } from './runners.mjs';
 import { isApiProvider, resolveApiKey, resolveMaxOutputTokens, BUZZ_MAX_OUTPUT_TOKENS, PROVIDERS } from './providers.mjs';
-import { loadModes, buildFirstPrompt, buildFollowupPrompt, buildResumeAfterInterruptPrompt, parseStatus, isBareApproval } from './prompts.mjs';
+import { loadModes, buildFirstPrompt, buildFollowupPrompt, buildResumeAfterInterruptPrompt, parseStatus, isBareApproval, STANDING_RULES } from './prompts.mjs';
 import { writeClaudeSettings } from './policy.mjs';
 import { syncSkillsIn, syncSkillsOut } from './skills.mjs';
 import { inferMode, titleFor } from './router.mjs';
@@ -102,7 +102,10 @@ export class Worker {
   stop() {
     clearInterval(this.interval);
     this.interval = null;
-    for (const r of this.running.values()) killTree(r.child);
+    for (const r of this.running.values()) {
+      r.abort?.abort();
+      killTree(r.child);
+    }
   }
 
   runningIds() {
@@ -218,6 +221,7 @@ export class Worker {
     const r = this.running.get(taskId);
     if (!r) return false;
     r.cancelled = true;
+    r.abort?.abort();
     killTree(r.child);
     return true;
   }
@@ -708,6 +712,7 @@ export class Worker {
       };
 
       if (isApi) {
+        entry.abort = new AbortController();
         this.running.set(taskId, entry);
         const providerId = runner === 'api' ? (cfg.provider?.default || 'gemini') : runner;
         const secrets = readJson(path.join(hub.dataDir, 'secrets.json'), {}) || {};
@@ -722,8 +727,14 @@ export class Worker {
         const cap = resolveMaxOutputTokens(agentCfg.max_output_tokens || cfg.provider?.max_output_tokens, { ...process.env, maxOutputCap: cfg.provider?.max_output_tokens });
         const maxOutputTokens = agentCfg.chime_in || agentKey === 'buzz' ? Math.min(cap, BUZZ_MAX_OUTPUT_TOKENS) : cap;
         const model = task.model || (agentCfg.provider === providerId ? agentCfg.model : '') || (cfg.provider?.default === providerId ? cfg.provider?.model : '') || '';
-        const system = readText(path.join(agentDir, 'AGENTS.md'), '');
+        const manual = readText(path.join(agentDir, 'AGENTS.md'), '');
+        const system = [manual, '', '## Standing rules', ...STANDING_RULES].join('\n');
         store.appendActivity(taskId, runNo, { kind: 'info', text: `Provider: ${providerId} (${tier} tier, max ${maxOutputTokens} output tokens)` });
+        timer = setTimeout(() => {
+          entry.timedOut = true;
+          store.appendActivity(taskId, runNo, { kind: 'info', text: `Time limit (${maxMinutes} min) reached; stopping.` });
+          entry.abort?.abort();
+        }, maxMinutes * 60000);
         runApiRunner({
           provider: providerId,
           apiKey,
@@ -736,6 +747,7 @@ export class Worker {
           maxOutputTokens,
           maxTurns: cfg.provider?.max_turns || 6,
           isChat,
+          signal: entry.abort.signal,
           onEvent: (ev) => {
             if (ev.kind === 'text') texts.push(ev.text);
             store.appendActivity(taskId, runNo, ev.kind === 'text' ? { kind: 'text', text: truncate(ev.text, 4000) } : ev);

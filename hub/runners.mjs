@@ -2,7 +2,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { truncate, safeJoin, ensureDir, readText } from './lib/util.mjs';
-import { API_PROVIDER_IDS, isApiProvider, runAgentLoop, resolveMaxOutputTokens } from './providers.mjs';
+import { API_PROVIDER_IDS, isApiProvider, runAgentLoop, resolveMaxOutputTokens, safeWebFetch } from './providers.mjs';
 
 export const RUNNERS = ['claude', 'agy', 'api', ...API_PROVIDER_IDS];
 
@@ -169,30 +169,6 @@ export function createParser(runner, agentDir) {
 
 // ---------------------------------------------------------------- Direct HTTP API Runner (local mode)
 
-function isPublicHttpUrl(raw) {
-  let u;
-  try {
-    u = new URL(String(raw || '').trim());
-  } catch {
-    return false;
-  }
-  if (!/^https?:$/i.test(u.protocol)) return false;
-  const host = u.hostname.toLowerCase().replace(/^\[|\]$/g, '');
-  if (host === 'localhost' || host.endsWith('.localhost') || /^127\./.test(host) || host === '::1' || host === '0.0.0.0') return false;
-  if (/^(10\.|192\.168\.|169\.254\.|172\.(1[6-9]|2\d|3[01])\.)/.test(host)) return false;
-  if (/\.(local|lan|home\.arpa|internal|intranet)$/i.test(host)) return false;
-  return true;
-}
-
-function stripHtml(html) {
-  return String(html || '')
-    .replace(/<script[\s\S]*?<\/script>/gi, ' ')
-    .replace(/<style[\s\S]*?<\/style>/gi, ' ')
-    .replace(/<[^>]+>/g, ' ')
-    .replace(/\s+/g, ' ')
-    .trim();
-}
-
 export function localApiTools(canHire = false) {
   const tools = [
     {
@@ -260,7 +236,7 @@ export function localApiTools(canHire = false) {
   return tools;
 }
 
-export async function runApiRunner({ provider, apiKey, model, tier = 'free', system = '', prompt = '', agentDir, agentCfg = {}, maxOutputTokens, maxTurns = 6, isChat = false, onEvent = () => {} }) {
+export async function runApiRunner({ provider, apiKey, model, tier = 'free', system = '', prompt = '', agentDir, agentCfg = {}, maxOutputTokens, maxTurns = 6, isChat = false, onEvent = () => {}, signal = null } = {}) {
   if (!isApiProvider(provider)) throw new Error(`Unknown API provider "${provider}"`);
   const capped = resolveMaxOutputTokens(maxOutputTokens, { maxOutputCap: maxOutputTokens });
   const tools = isChat ? [] : localApiTools(!!agentCfg.can_hire);
@@ -289,15 +265,12 @@ export async function runApiRunner({ provider, apiKey, model, tier = 'free', sys
             .join('\n') || '(empty)';
         }
         if (name === 'web_fetch') {
-          const url = String(args.url || '').trim();
-          if (!isPublicHttpUrl(url)) return 'Blocked: only public http(s) URLs are allowed.';
-          const res = await fetch(url, { headers: { 'user-agent': 'MyAgents/1.0' } });
-          const txt = await res.text();
-          return truncate(/html/i.test(res.headers.get('content-type') || '') ? stripHtml(txt) : txt, 12000);
+          return safeWebFetch(args.url, { maxChars: 12000 });
         }
         if (name === 'outbox_propose') {
           const slug = String(args.title || args.agent || 'task').toLowerCase().replace(/[^a-z0-9]+/g, '-').slice(0, 32) || 'task';
-          const outFile = safeJoin(agentDir, `outbox/${slug}-${Date.now().toString(36)}.json`);
+          const uniq = Math.random().toString(36).slice(2, 6);
+          const outFile = safeJoin(agentDir, `outbox/${slug}-${Date.now().toString(36)}-${uniq}.json`);
           ensureDir(path.dirname(outFile));
           fs.writeFileSync(outFile, JSON.stringify({ agent: args.agent, mode: args.mode || 'task', title: args.title || '', input: args.input, why: args.why || '' }, null, 2));
           return `Queued proposal for @${args.agent} in outbox.`;
@@ -327,6 +300,7 @@ export async function runApiRunner({ provider, apiKey, model, tier = 'free', sys
     maxOutputTokens: capped,
     maxTurns: isChat ? 1 : maxTurns,
     onEvent,
+    signal,
   });
   return {
     ok: true,

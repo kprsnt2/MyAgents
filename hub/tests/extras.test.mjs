@@ -153,7 +153,9 @@ test('schedules: a weekly Evolve pass is skipped when the agent learned nothing 
     fs.writeFileSync(lessons, '- lesson\n');
     fs.writeFileSync(path.join(dir, 'skills', 'digest', 'SKILL.md'), 'v1');
     const week = 7 * 86400000;
-    const sun = new Date(2026, 11, 13, 20, 0); // a Sunday, local time
+    const sun = new Date();
+    sun.setHours(20, 0, 0, 0);
+    sun.setDate(sun.getDate() + ((7 - sun.getDay()) % 7 || 7)); // next Sunday, local time
     const made = () => hub.store.list().filter((t) => t.schedule_id === 'evolve');
     const finish = (t, at) =>
       hub.store.update(t.id, (x) => {
@@ -167,6 +169,7 @@ test('schedules: a weekly Evolve pass is skipped when the agent learned nothing 
     assert.equal(made().length, 1, 'the first pass always runs');
     finish(made()[0], sun.getTime() + 10 * 60000);
     touch(lessons, sun.getTime() + 5 * 60000);
+    touch(path.join(dir, 'skills', 'learner-seed', 'SKILL.md'), sun.getTime() + 5 * 60000);
     touch(path.join(dir, 'skills', 'digest', 'SKILL.md'), sun.getTime() + 5 * 60000);
 
     hub.scheduler.tick(new Date(sun.getTime() + week + 60000));

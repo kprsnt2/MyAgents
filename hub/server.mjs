@@ -16,7 +16,7 @@ import { CHAT_DEFAULTS } from './conversation.mjs';
 import { RemoteAccess, LOGIN_PAGE } from './remote.mjs';
 import { API_PROVIDER_IDS, isApiProvider, providerStatusSummary, resolveMaxOutputTokens, DEFAULT_MAX_OUTPUT_TOKENS } from './providers.mjs';
 
-const VERSION = '0.1.0';
+const VERSION = '0.2.0';
 const PUBLIC_DIR = path.join(HUB_DIR, 'public');
 const MAX_BODY = 32 * 1024 * 1024;
 const STATIC = {
@@ -240,7 +240,10 @@ export function startServer({ root = DEFAULT_ROOT, port, open = true, hub: given
         if (!a || !isPlainObject(p)) continue;
         const o = {};
         const allowedRunners = a.runners_allowed || ['claude'];
-        if (typeof p.runner === 'string' && (allowedRunners.includes(p.runner) || (isApiProvider(p.runner) && allowedRunners.includes('api')))) o.runner = p.runner;
+        if (typeof p.runner === 'string' && (allowedRunners.includes(p.runner) || (isApiProvider(p.runner) && allowedRunners.includes('api')))) {
+          o.runner = p.runner;
+          if (isApiProvider(p.runner) && !p.provider) o.provider = p.runner;
+        }
         if (typeof p.provider === 'string' && isApiProvider(p.provider)) o.provider = p.provider;
         if (typeof p.model === 'string' && /^(|[\w.[\]][\w.\-[\]/:]*)$/.test(p.model)) o.model = p.model;
         if ('max_output_tokens' in p && Number.isFinite(Number(p.max_output_tokens))) {
@@ -264,7 +267,7 @@ export function startServer({ root = DEFAULT_ROOT, port, open = true, hub: given
     }
     if (Array.isArray(patch.schedules)) {
       const byId = new Map((c.schedules || []).map((s) => [s.id, s]));
-      out.schedulesEnabled = patch.schedules.filter((s) => byId.has(s.id)).map((s) => ({ id: s.id, enabled: !!s.enabled }));
+      out.schedulesEnabled = patch.schedules.filter((s) => s && byId.has(s.id)).map((s) => ({ id: s.id, enabled: !!s.enabled }));
     }
     if (isPlainObject(patch.chat)) {
       out.chat = {};
@@ -686,7 +689,7 @@ export function startServer({ root = DEFAULT_ROOT, port, open = true, hub: given
       if (req.method !== 'GET' && req.method !== 'HEAD') return sendJson(res, 405, { error: 'Method not allowed' });
       if (url.pathname === '/lib/markdown.mjs') {
         res.writeHead(200, { 'Content-Type': 'text/javascript; charset=utf-8', 'Cache-Control': 'no-cache' });
-        return res.end(fs.readFileSync(path.join(HUB_DIR, 'lib', 'markdown.mjs')));
+        return res.end(fs.readFileSync(path.join(PUBLIC_DIR, 'lib', 'markdown.mjs')));
       }
       const entry = STATIC[url.pathname];
       if (!entry) {
