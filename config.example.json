@@ -6,7 +6,7 @@
   "provider": {
     "default": "gemini",
     "tier": "free",
-    "model": "gemini-2.5-flash",
+    "model": "",
     "max_output_tokens": 8192,
     "max_turns": 6
   },
@@ -92,7 +92,7 @@
         "gemini"
       ],
       "provider": "gemini",
-      "model": "gemini-2.5-flash",
+      "model": "",
       "max_minutes": 20,
       "max_output_tokens": 8192,
       "key_files": [
@@ -155,7 +155,7 @@
         "gemini"
       ],
       "provider": "gemini",
-      "model": "gemini-2.5-flash",
+      "model": "",
       "max_minutes": 35,
       "max_output_tokens": 8192,
       "key_files": [
@@ -213,7 +213,7 @@
         "gemini"
       ],
       "provider": "gemini",
-      "model": "gemini-2.5-flash",
+      "model": "",
       "max_minutes": 40,
       "max_output_tokens": 8192,
       "key_files": [
@@ -269,7 +269,7 @@
         "gemini"
       ],
       "provider": "gemini",
-      "model": "gemini-2.5-flash",
+      "model": "",
       "max_minutes": 10,
       "max_output_tokens": 350,
       "key_files": [

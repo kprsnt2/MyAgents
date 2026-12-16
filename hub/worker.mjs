@@ -5,7 +5,7 @@ import crypto from 'node:crypto';
 import { spawn, spawnSync } from 'node:child_process';
 import { ensureDir, nowIso, readJson, readText, safeJoin, toPosix, truncate, cleanChildEnv, writeFileAtomic } from './lib/util.mjs';
 import { claudeArgs, agyArgs, createParser, runApiRunner } from './runners.mjs';
-import { isApiProvider, resolveApiKey, resolveMaxOutputTokens, BUZZ_MAX_OUTPUT_TOKENS, PROVIDERS } from './providers.mjs';
+import { isApiProvider, resolveApiKey, resolveMaxOutputTokens, resolveAgentModel, BUZZ_MAX_OUTPUT_TOKENS, PROVIDERS } from './providers.mjs';
 import { loadModes, buildFirstPrompt, buildFollowupPrompt, buildResumeAfterInterruptPrompt, parseStatus, isBareApproval, STANDING_RULES } from './prompts.mjs';
 import { writeClaudeSettings } from './policy.mjs';
 import { syncSkillsIn, syncSkillsOut } from './skills.mjs';
@@ -726,7 +726,7 @@ export class Worker {
         const tier = cfg.provider?.tier || process.env.MYAGENTS_TIER || 'free';
         const cap = resolveMaxOutputTokens(agentCfg.max_output_tokens || cfg.provider?.max_output_tokens, { ...process.env, maxOutputCap: cfg.provider?.max_output_tokens });
         const maxOutputTokens = agentCfg.chime_in || agentKey === 'buzz' ? Math.min(cap, BUZZ_MAX_OUTPUT_TOKENS) : cap;
-        const model = task.model || (agentCfg.provider === providerId ? agentCfg.model : '') || (cfg.provider?.default === providerId ? cfg.provider?.model : '') || '';
+        const model = resolveAgentModel({ taskModel: task.model, agentCfg, providerConfig: cfg.provider, providerId, env: process.env });
         const manual = readText(path.join(agentDir, 'AGENTS.md'), '');
         const system = [manual, '', '## Standing rules', ...STANDING_RULES].join('\n');
         store.appendActivity(taskId, runNo, { kind: 'info', text: `Provider: ${providerId} (${tier} tier, max ${maxOutputTokens} output tokens)` });

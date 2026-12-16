@@ -278,9 +278,8 @@ export function slugifyAgentKey(raw, fallbackIndex = 1) {
 export function buildAgentConfigEntry(spec, { runner = 'gemini', provider = 'gemini', tier = 'free', model = '' } = {}) {
   const isBuzz = !!spec.isBuzz || spec.key === 'buzz';
   const isChief = !!spec.isChief || spec.key === 'chief';
-  const chosenModel = isBuzz
-    ? (isApiProvider(provider) ? PROVIDERS[provider].cheapModel : model)
-    : defaultModelFor(provider, tier, model);
+  // Leave agent-level model empty unless explicitly overridden so team provider.model and MYAGENTS_MODEL env apply cleanly.
+  const chosenModel = String(model || '').trim();
 
   return {
     name: spec.name,
@@ -380,7 +379,7 @@ export function buildTeamConfig({
     provider: {
       default: activeProvider,
       tier: tier === 'paid' ? 'paid' : 'free',
-      model: defaultModelFor(activeProvider, tier, model),
+      model: String(model || '').trim(),
       max_output_tokens: cappedTokens,
       max_turns: 6,
     },

@@ -10,6 +10,7 @@ import {
   buildProviderRequest,
   parseProviderResponse,
   resolveMaxOutputTokens,
+  resolveAgentModel,
   resolveApiKey,
   providerStatusSummary,
   isPublicHttpUrl,
@@ -343,5 +344,84 @@ test('security & edge-case fixes: SSRF, Gemini thoughtSignature, cloud auth/prot
     if (origEnvKey === undefined) delete process.env.GEMINI_API_KEY;
     else process.env.GEMINI_API_KEY = origEnvKey;
     hub.stop();
+  }
+});
+
+test('Gemini default is gemini-flash-latest and MYAGENTS_MODEL env override works end-to-end', async () => {
+  assert.equal(PROVIDERS.gemini.defaultModel.free, 'gemini-flash-latest');
+  assert.equal(PROVIDERS.gemini.defaultModel.paid, 'gemini-flash-latest');
+  assert.equal(PROVIDERS.gemini.cheapModel, 'gemini-flash-latest');
+
+  // resolveAgentModel respects MYAGENTS_MODEL when agent/provider overrides are empty
+  assert.equal(
+    resolveAgentModel({ agentCfg: { provider: 'gemini', model: '' }, providerConfig: { default: 'gemini', model: '' }, providerId: 'gemini', env: { MYAGENTS_MODEL: 'gemini-3.5-flash-lite' } }),
+    'gemini-3.5-flash-lite',
+  );
+  // Does not apply Gemini MYAGENTS_MODEL to a different provider
+  assert.equal(
+    resolveAgentModel({ agentCfg: { provider: 'openai', model: '' }, providerConfig: { default: 'gemini', model: '' }, providerId: 'openai', env: { MYAGENTS_MODEL: 'gemini-3.5-flash-lite' } }),
+    '',
+  );
+
+  // Cloud handler: MYAGENTS_MODEL works even after setup without model field or syncing legacy gemini-2.5-flash state
+  const env = { GEMINI_API_KEY: 'gk-test', MYAGENTS_MODEL: 'gemini-3.5-flash-lite' };
+  const origFetch = globalThis.fetch;
+  const seenUrls = [];
+  globalThis.fetch = async (url) => {
+    seenUrls.push(String(url));
+    return new Response(
+      JSON.stringify({
+        candidates: [{ content: { parts: [{ text: 'Hello from Gemini!' }] } }],
+        usageMetadata: { promptTokenCount: 5, candidatesTokenCount: 5, totalTokenCount: 10 },
+      }),
+      { status: 200, headers: { 'content-type': 'application/json' } },
+    );
+  };
+  try {
+    // Simulate syncing legacy localStorage state with baked-in gemini-2.5-flash
+    const syncRes = await handleCloudRequest(
+      new Request('https://example.workers.dev/api/sync', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({
+          state: {
+            config: {
+              setup: { completed: true, team_name: 'Legacy' },
+              provider: { default: 'gemini', tier: 'free', model: 'gemini-2.5-flash' },
+              agents: {
+                chief: { name: 'Chief', runner: 'gemini', provider: 'gemini', model: 'gemini-2.5-flash' },
+              },
+            },
+            rooms: [{ id: 'team', name: 'team', kind: 'team', messages: [] }],
+          },
+        }),
+      }),
+      env,
+    );
+    assert.equal(syncRes.status, 200);
+    const syncJson = await syncRes.json();
+    assert.equal(syncJson.provider.model, 'gemini-3.5-flash-lite');
+
+    await handleCloudRequest(
+      new Request('https://example.workers.dev/api/setup', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ use_defaults: true, provider: 'gemini', tier: 'free' }),
+      }),
+      env,
+    );
+    const chatRes = await handleCloudRequest(
+      new Request('https://example.workers.dev/api/rooms/team/messages', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ text: 'Hello Chief!' }),
+      }),
+      env,
+    );
+    assert.equal(chatRes.status, 201);
+    assert.ok(seenUrls.length >= 1);
+    assert.ok(seenUrls.every((u) => u.includes('/models/gemini-3.5-flash-lite:generateContent')), `expected MYAGENTS_MODEL override, got ${seenUrls.join(', ')}`);
+  } finally {
+    globalThis.fetch = origFetch;
   }
 });

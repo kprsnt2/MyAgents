@@ -15,10 +15,10 @@ export const PROVIDERS = {
     endpoint: 'https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent',
     format: 'gemini',
     supportsFree: true,
-    freeModels: ['gemini-2.5-flash', 'gemini-2.0-flash', 'gemini-2.5-pro'],
-    paidModels: ['gemini-2.5-flash', 'gemini-2.5-pro', 'gemini-2.5-flash-lite'],
-    defaultModel: { free: 'gemini-2.5-flash', paid: 'gemini-2.5-flash' },
-    cheapModel: 'gemini-2.5-flash',
+    freeModels: ['gemini-flash-latest', 'gemini-3.5-flash-lite', 'gemini-2.5-flash', 'gemini-2.5-pro'],
+    paidModels: ['gemini-flash-latest', 'gemini-3.5-flash-lite', 'gemini-2.5-flash', 'gemini-2.5-pro'],
+    defaultModel: { free: 'gemini-flash-latest', paid: 'gemini-flash-latest' },
+    cheapModel: 'gemini-flash-latest',
     trainingNotice: {
       free: 'Google AI Studio Free Tier prompts & outputs ARE used by Google to improve products and train models (and may be reviewed by humans). Do not send private secrets.',
       paid: 'Paid Google Cloud / Gemini API billing prompts are NOT used to train Google models.',
@@ -263,6 +263,24 @@ export function defaultModelFor(providerId, tier = 'free', preferredModel = '') 
   if (!p) return preferredModel || '';
   if (preferredModel && String(preferredModel).trim()) return String(preferredModel).trim();
   return p.defaultModel[tier === 'paid' ? 'paid' : 'free'] || p.paidModels[0];
+}
+
+/**
+ * Resolve the effective model ID for an API provider run.
+ * Priority: explicit task override -> agent override -> team provider override -> env MYAGENTS_MODEL -> Buzz cheapModel -> provider tier default.
+ */
+export function resolveAgentModel({ taskModel = '', agentCfg = {}, providerConfig = {}, providerId, env = {} } = {}) {
+  const tModel = String(taskModel || '').trim();
+  if (tModel) return tModel;
+  const aModel = agentCfg?.provider === providerId ? String(agentCfg?.model || '').trim() : '';
+  if (aModel) return aModel;
+  const pModel = providerConfig?.default === providerId ? String(providerConfig?.model || '').trim() : '';
+  if (pModel) return pModel;
+  const envModel = String(env?.MYAGENTS_MODEL || '').trim();
+  const envProvider = isApiProvider(env?.MYAGENTS_PROVIDER) ? env.MYAGENTS_PROVIDER : providerConfig?.default;
+  if (envModel && (!envProvider || envProvider === providerId)) return envModel;
+  if (agentCfg?.chime_in && PROVIDERS[providerId]?.cheapModel) return PROVIDERS[providerId].cheapModel;
+  return '';
 }
 
 // ---------------------------------------------------------------- wire formatters

@@ -8,6 +8,7 @@ import {
   isApiProvider,
   resolveApiKey,
   resolveMaxOutputTokens,
+  resolveAgentModel,
   providerStatusSummary,
   runAgentLoop,
   safeWebFetch,
@@ -108,12 +109,26 @@ export function createInitialCloudState(env = {}) {
 
 // ---------------------------------------------------------------- Storage (KV / Upstash / Memory)
 
+function migrateLegacyModels(state, env = {}) {
+  const c = state?.config;
+  if (!c) return state;
+  // Clear legacy baked-in gemini-2.5-flash defaults so env MYAGENTS_MODEL or gemini-flash-latest takes effect.
+  if (c.provider?.model === 'gemini-2.5-flash') c.provider.model = '';
+  for (const a of Object.values(c.agents || {})) {
+    if (a && a.model === 'gemini-2.5-flash') a.model = '';
+  }
+  if (env.MYAGENTS_MODEL && c.provider && !c.provider.model) {
+    c.provider.model = String(env.MYAGENTS_MODEL).trim();
+  }
+  return state;
+}
+
 async function loadCloudState(env = {}) {
   const key = 'myagents:workspace:v1';
   if (env.MYAGENTS_KV && typeof env.MYAGENTS_KV.get === 'function') {
     try {
       const saved = await env.MYAGENTS_KV.get(key, 'json');
-      if (saved && saved.config?.agents) return saved;
+      if (saved && saved.config?.agents) return migrateLegacyModels(saved, env);
     } catch {}
   }
   const restUrl = env.KV_REST_API_URL || env.UPSTASH_REDIS_REST_URL;
@@ -127,13 +142,13 @@ async function loadCloudState(env = {}) {
         const d = await r.json();
         if (d?.result) {
           const parsed = typeof d.result === 'string' ? JSON.parse(d.result) : d.result;
-          if (parsed?.config?.agents) return parsed;
+          if (parsed?.config?.agents) return migrateLegacyModels(parsed, env);
         }
       }
     } catch {}
   }
   if (!memoryState) memoryState = createInitialCloudState(env);
-  return memoryState;
+  return migrateLegacyModels(memoryState, env);
 }
 
 async function saveCloudState(state, env = {}) {
@@ -350,10 +365,7 @@ async function executeCloudAgent(state, env, { agentKey, prompt, mode = 'task', 
   const envCap = resolveMaxOutputTokens(env.MYAGENTS_MAX_OUTPUT_CAP || env.MYAGENTS_MAX_OUTPUT_TOKENS, env);
   const configuredCap = resolveMaxOutputTokens(agentCfg.max_output_tokens || cfg.provider?.max_output_tokens, { ...env, maxOutputCap: envCap });
   const maxOutputTokens = agentCfg.chime_in || agentKey === 'buzz' ? Math.min(configuredCap, BUZZ_MAX_OUTPUT_TOKENS) : configuredCap;
-  const model =
-    (agentCfg.provider === providerId && agentCfg.model) ||
-    (cfg.provider?.default === providerId && cfg.provider?.model) ||
-    (agentCfg.chime_in ? PROVIDERS[providerId].cheapModel : '');
+  const model = resolveAgentModel({ agentCfg, providerConfig: cfg.provider, providerId, env });
 
   state.files[agentKey] ||= {};
   const agentFiles = state.files[agentKey];
@@ -594,14 +606,14 @@ export async function handleCloudRequest(req, env = {}) {
   if (p === '/api/sync' && method === 'POST') {
     const body = await req.json().catch(() => ({}));
     if (isPlainObj(body?.state) && isPlainObj(body.state.config) && isPlainObj(body.state.config.agents) && Object.keys(body.state.config.agents).length && !hasKvConfigured(env)) {
-      state = {
+      state = migrateLegacyModels({
         version: VERSION,
         config: body.state.config,
         meText: typeof body.state.meText === 'string' ? body.state.meText : DEFAULT_ME_TEMPLATE,
         rooms: Array.isArray(body.state.rooms) ? body.state.rooms : [],
         tasks: Array.isArray(body.state.tasks) ? body.state.tasks : [],
         files: isPlainObj(body.state.files) ? body.state.files : {},
-      };
+      }, env);
       ensureRoomsExist(state);
       await saveCloudState(state, env);
     }
@@ -637,7 +649,7 @@ export async function handleCloudRequest(req, env = {}) {
       teamName: body.team_name ?? state.config.setup?.team_name,
       provider: body.provider ?? state.config.provider?.default ?? detectDefaultProvider(env),
       tier: body.tier ?? state.config.provider?.tier ?? 'free',
-      model: body.model ?? '',
+      model: body.model || env.MYAGENTS_MODEL || '',
       runner: body.provider ?? state.config.provider?.default ?? detectDefaultProvider(env),
       maxOutputTokens: resolveMaxOutputTokens(body.max_output_tokens ?? state.config.provider?.max_output_tokens, env),
       useDefaults: body.use_defaults !== false && !(Array.isArray(body.agents) && body.agents.length > 0),

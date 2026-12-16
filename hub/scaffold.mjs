@@ -82,7 +82,7 @@ export function applySetupToLocalHub(hub, payload = {}) {
     teamName: payload.team_name ?? cur.setup?.team_name,
     provider: payload.provider ?? cur.provider?.default ?? 'gemini',
     tier: payload.tier ?? cur.provider?.tier ?? 'free',
-    model: payload.model ?? '',
+    model: payload.model || process.env.MYAGENTS_MODEL || '',
     runner: payload.runner ?? '',
     maxOutputTokens: payload.max_output_tokens ?? cur.provider?.max_output_tokens,
     useDefaults: payload.use_defaults !== false && !(Array.isArray(payload.agents) && payload.agents.length > 0),
