@@ -36,7 +36,7 @@ const S = {
   git: {},
   runtime: { mode: 'local', max_output_cap: 8192 },
   setup: { completed: true, team_name: 'MyAgents' },
-  provider: { default: 'gemini', tier: 'free', model: '', max_output_tokens: 8192, max_turns: 6 },
+  provider: { default: 'groq', tier: 'free', model: '', max_output_tokens: 8192, max_turns: 6 },
   providers: {},
   authRequired: false,
   byokKeys: store.get('myagents.byokKeys', {}),
@@ -87,7 +87,7 @@ const FILTERS = [
 
 const CLAUDE_MODELS = ['sonnet', 'opus', 'haiku', 'fable'];
 const AGY_MODELS = ['gemini-4-hydrogen-low', 'gemini-4-hydrogen-medium', 'gemini-4-hydrogen-high', 'gemini-4-hydrogen-xhigh'];
-const PROVIDER_ORDER = ['gemini', 'openrouter', 'nvidia', 'openai', 'anthropic', 'deepseek'];
+const PROVIDER_ORDER = ['groq', 'gemini', 'openrouter', 'nvidia', 'openai', 'anthropic', 'deepseek'];
 
 // ------------------------------------------------------------------ helpers
 
@@ -242,7 +242,7 @@ async function refreshState({ full = false } = {}) {
     git: s.git || {},
     runtime: s.runtime || { mode: 'local', max_output_cap: 8192 },
     setup: s.setup || { completed: true, team_name: 'MyAgents' },
-    provider: s.provider || { default: 'gemini', tier: 'free', model: '', max_output_tokens: 8192, max_turns: 6 },
+    provider: s.provider || { default: 'groq', tier: 'free', model: '', max_output_tokens: 8192, max_turns: 6 },
     providers: s.providers || {},
     usage_hold: s.usage_hold || null,
     client: s.client || {},
@@ -339,7 +339,7 @@ function usageHtml() {
     const p = S.provider || {};
     const info = S.providers?.[p.default] || {};
     return `<div class="usage"><div class="nav-label">Provider</div>
-      <div class="small muted">${esc(info.name || p.default || 'gemini')} · ${esc(p.tier || 'free')} tier</div>
+      <div class="small muted">${esc(info.name || p.default || 'groq')} · ${esc(p.tier || 'free')} tier</div>
       <div class="tiny muted">Max output: ${p.max_output_tokens || 8192} tokens</div>
     </div>`;
   }
@@ -726,8 +726,8 @@ function composerSelects() {
   const ak = effectiveAgentKey();
   const agent = ak ? agentOf(ak) : null;
   const modes = agent ? agent.modes : [];
-  const runners = agent ? agent.runners_allowed : ['gemini', 'openrouter', 'nvidia', 'openai', 'anthropic', 'deepseek', 'claude', 'agy'];
-  const effRunner = c.runner !== 'default' ? c.runner : agent?.runner || S.queue?.default_runner || 'gemini';
+  const runners = agent ? agent.runners_allowed : ['groq', 'gemini', 'openrouter', 'nvidia', 'openai', 'anthropic', 'deepseek', 'claude', 'agy'];
+  const effRunner = c.runner !== 'default' ? c.runner : agent?.runner || S.queue?.default_runner || 'groq';
   const pInfo = S.providers?.[effRunner];
   const models = effRunner === 'agy' ? AGY_MODELS : effRunner === 'claude' ? CLAUDE_MODELS : [...new Set([...(pInfo?.freeModels || []), ...(pInfo?.paidModels || [])])];
   if (c.mode !== 'auto' && !modes.some((m) => m.key === c.mode)) c.mode = 'auto';
@@ -1331,7 +1331,7 @@ function defaultSetupDraft() {
     me_text: '',
     use_defaults: true,
     agents: curAgents,
-    provider: S.provider?.default || 'gemini',
+    provider: S.provider?.default || 'groq',
     tier: S.provider?.tier || 'free',
     model: S.provider?.model || '',
     max_output_tokens: S.provider?.max_output_tokens || 8192,
@@ -1494,7 +1494,7 @@ async function renderSettings() {
   }
   S.telegram = tg;
   S.providers = provRes?.providers || S.providers;
-  const pr = cfg.provider || provRes?.config || { default: 'gemini', tier: 'free', model: '', max_output_tokens: 8192, max_turns: 6 };
+  const pr = cfg.provider || provRes?.config || { default: 'groq', tier: 'free', model: '', max_output_tokens: 8192, max_turns: 6 };
   const maxCap = S.runtime?.max_output_cap || 8192;
   const q = cfg.queue || {};
   const evo = cfg.evolve || {};
@@ -1546,7 +1546,7 @@ async function renderSettings() {
           </label>
           <label>Max tool turns per task <input type="number" min="1" max="20" id="s-prov-turns" value="${pr.max_turns ?? 6}"></label>
         </div>
-        ${providerNoticeHtml(pr.default || 'gemini', pr.tier || 'free')}
+        ${providerNoticeHtml(pr.default || 'groq', pr.tier || 'free')}
         <details class="small" style="margin-top:10px">
           <summary>${isCloud ? 'Optional: Enter session API keys in browser (if not set in deployment env)' : 'Manage local API keys (saved in data/secrets.json)'}</summary>
           <div class="form-grid two" style="margin-top:8px">
@@ -1607,7 +1607,7 @@ async function renderSettings() {
       <section class="card">
         <h3>Agents</h3>
         <label class="block">Default runner for the team <select id="s-default-runner">
-          ${allRunnerOpts.map((r) => `<option value="${r}" ${(q.default_runner || pr.default || 'gemini') === r ? 'selected' : ''}>${r}</option>`).join('')}
+          ${allRunnerOpts.map((r) => `<option value="${r}" ${(q.default_runner || pr.default || 'groq') === r ? 'selected' : ''}>${r}</option>`).join('')}
         </select></label>
         <div class="table-wrap"><table class="settings-table"><thead><tr><th>Agent</th><th>Runner / Provider</th><th>Model override</th><th>Max out tokens</th><th>Max min</th><th>🧬 Evolve</th></tr></thead><tbody>
         ${Object.entries(cfg.agents)
@@ -1631,7 +1631,7 @@ async function renderSettings() {
           <label>Handle (for @mentions) <input type="text" id="na-key" placeholder="e.g. designer" maxlength="20"></label>
           <label>Name <input type="text" id="na-name" placeholder="e.g. Designer" maxlength="40"></label>
           <label>Icon <input type="text" id="na-icon" value="🤖" maxlength="4"></label>
-          <label>Runs on <select id="na-runner">${allRunnerOpts.map((r) => `<option value="${r}" ${r === (pr.default || 'gemini') ? 'selected' : ''}>${r}</option>`).join('')}</select></label>
+          <label>Runs on <select id="na-runner">${allRunnerOpts.map((r) => `<option value="${r}" ${r === (pr.default || 'groq') ? 'selected' : ''}>${r}</option>`).join('')}</select></label>
         </div>
         <label class="block">What should this agent's aim be? <textarea id="na-purpose" rows="2" placeholder="Describe what it should specialize in…"></textarea></label>
         <div class="save-row"><button class="btn primary" data-act-global="add-agent">Create agent</button></div>
@@ -1737,7 +1737,7 @@ async function saveSettings() {
   const val = (id, def = '') => ($('#' + 's-' + id) ? $(`#s-${id}`).value : def);
   const patch = {
     provider: {
-      default: val('prov-default', 'gemini'),
+      default: val('prov-default', 'groq'),
       tier: val('prov-tier', 'free'),
       model: val('prov-model', ''),
       max_output_tokens: num('prov-maxtok', 8192),
@@ -1755,7 +1755,7 @@ async function saveSettings() {
       auto_continue: chk('auto_continue', true),
       max_auto_continues: num('max_auto_continues', 2),
       on_claude_limit: val('on_claude_limit', 'agy'),
-      default_runner: val('default-runner', val('prov-default', 'gemini')),
+      default_runner: val('default-runner', val('prov-default', 'groq')),
     },
     evolve: { auto: chk('evolve-auto', true), after_tasks: num('evolve-after', 8), min_hours: num('evolve-hours', 24) },
     notify: { windows_toast: chk('windows_toast', true) },
@@ -2187,7 +2187,7 @@ document.addEventListener('change', async (e) => {
   } else if (id === 'run-select') {
     loadDetail(S.taskId, Number(e.target.value));
   } else if (id === 's-prov-default' || id === 's-prov-tier') {
-    const prov = $('#s-prov-default')?.value || 'gemini';
+    const prov = $('#s-prov-default')?.value || 'groq';
     const tier = $('#s-prov-tier')?.value || 'free';
     const notice = $('.settings .tier-notice');
     if (notice) notice.outerHTML = providerNoticeHtml(prov, tier);

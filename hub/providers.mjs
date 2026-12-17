@@ -1,6 +1,6 @@
 // Universal zero-dependency LLM provider client + cost-control guard.
 // Runs identically in Node.js 20+, Vercel Serverless Functions, and Cloudflare Workers.
-// Supported API providers: nvidia, openai, anthropic, openrouter, deepseek, gemini.
+// Supported API providers: groq, gemini, openrouter, nvidia, openai, anthropic, deepseek.
 
 export const DEFAULT_MAX_OUTPUT_TOKENS = 8192; // 8K output cap to keep API costs bounded
 export const MIN_OUTPUT_TOKENS = 128;
@@ -8,6 +8,34 @@ export const ABSOLUTE_MAX_OUTPUT_TOKENS = 32768;
 export const BUZZ_MAX_OUTPUT_TOKENS = 350;
 
 export const PROVIDERS = {
+  groq: {
+    id: 'groq',
+    name: 'Groq',
+    envKeys: ['GROQ_API_KEY'],
+    endpoint: 'https://api.groq.com/openai/v1/chat/completions',
+    format: 'openai',
+    supportsFree: true,
+    freeModels: [
+      'openai/gpt-oss-120b',
+      'openai/gpt-oss-20b',
+      'llama-3.3-70b-versatile',
+      'llama-3.1-8b-instant',
+      'qwen/qwen3-32b',
+    ],
+    paidModels: [
+      'openai/gpt-oss-120b',
+      'openai/gpt-oss-20b',
+      'llama-3.3-70b-versatile',
+      'llama-3.1-8b-instant',
+      'qwen/qwen3-32b',
+    ],
+    defaultModel: { free: 'openai/gpt-oss-120b', paid: 'openai/gpt-oss-120b' },
+    cheapModel: 'openai/gpt-oss-120b',
+    trainingNotice: {
+      free: 'Groq Free Tier is rate-limited; review Groq privacy terms before sending sensitive private secrets.',
+      paid: 'Groq Developer / Enterprise tiers follow commercial API privacy and zero-data-retention policies.',
+    },
+  },
   gemini: {
     id: 'gemini',
     name: 'Google Gemini',
@@ -135,7 +163,7 @@ export const PROVIDERS = {
   },
 };
 
-export const API_PROVIDER_IDS = Object.keys(PROVIDERS);
+export const API_PROVIDER_IDS = Object.freeze(Object.keys(PROVIDERS));
 
 export function isApiProvider(id) {
   return typeof id === 'string' && Object.hasOwn(PROVIDERS, id);
@@ -400,7 +428,7 @@ function safeJsonParse(s) {
   }
 }
 
-export function buildProviderRequest({ provider, apiKey, model, tier = 'free', system = '', messages = [], tools = [], maxOutputTokens = DEFAULT_MAX_OUTPUT_TOKENS, temperature = 0.7 }) {
+export function buildProviderRequest({ provider, apiKey, model, tier = 'free', system = '', messages = [], tools = [], maxOutputTokens = DEFAULT_MAX_OUTPUT_TOKENS, temperature = 0.7, reasoningEffort = '' } = {}) {
   const p = PROVIDERS[provider];
   if (!p) throw new Error(`Unknown provider "${provider}".`);
   if (!apiKey) throw new Error(`No API key configured for ${p.name}. Set ${p.envKeys[0]} in deployment settings or Settings.`);
@@ -469,14 +497,18 @@ export function buildProviderRequest({ provider, apiKey, model, tier = 'free', s
     };
   }
 
-  // OpenAI-compatible (openai, nvidia, openrouter, deepseek)
-  const isReasoning = provider === 'openai' && /^(o1|o3|o4|gpt-5)/i.test(chosenModel);
+  // OpenAI-compatible (groq, openai, nvidia, openrouter, deepseek)
+  const isOpenAiReasoning = provider === 'openai' && /^(o1|o3|o4|gpt-5)/i.test(chosenModel);
+  const useMaxCompletionTokens = isOpenAiReasoning || provider === 'groq';
   const body = {
     model: chosenModel,
     messages: toOpenAiMessages(system, messages),
-    ...(isReasoning ? { max_completion_tokens: cappedTokens } : { max_tokens: cappedTokens }),
+    ...(useMaxCompletionTokens ? { max_completion_tokens: cappedTokens } : { max_tokens: cappedTokens }),
   };
-  if (!isReasoning && Number.isFinite(temperature)) body.temperature = temperature;
+  if (!isOpenAiReasoning && Number.isFinite(temperature)) body.temperature = temperature;
+  if (provider === 'groq' && /^openai\/gpt-oss/i.test(chosenModel) && ['low', 'medium', 'high'].includes(reasoningEffort)) {
+    body.reasoning_effort = reasoningEffort;
+  }
   if (tools?.length) {
     body.tools = tools.map((t) => ({
       type: 'function',
@@ -578,8 +610,8 @@ export function parseProviderResponse(format, data) {
   };
 }
 
-export async function callProvider({ provider, apiKey, model, tier = 'free', system = '', messages = [], tools = [], maxOutputTokens = DEFAULT_MAX_OUTPUT_TOKENS, temperature = 0.7, fetchImpl = fetch, timeoutMs = 55000, signal = null } = {}) {
-  const reqSpec = buildProviderRequest({ provider, apiKey, model, tier, system, messages, tools, maxOutputTokens, temperature });
+export async function callProvider({ provider, apiKey, model, tier = 'free', system = '', messages = [], tools = [], maxOutputTokens = DEFAULT_MAX_OUTPUT_TOKENS, temperature = 0.7, reasoningEffort = '', fetchImpl = fetch, timeoutMs = 55000, signal = null } = {}) {
+  const reqSpec = buildProviderRequest({ provider, apiKey, model, tier, system, messages, tools, maxOutputTokens, temperature, reasoningEffort });
   const ctrl = typeof AbortController !== 'undefined' ? new AbortController() : null;
   const onAbort = () => ctrl?.abort();
   if (signal) {
@@ -632,6 +664,7 @@ export async function runAgentLoop({
   maxOutputTokens = DEFAULT_MAX_OUTPUT_TOKENS,
   maxTurns = 6,
   temperature = 0.7,
+  reasoningEffort = '',
   onEvent = () => {},
   fetchImpl = fetch,
   signal = null,
@@ -656,6 +689,7 @@ export async function runAgentLoop({
       tools: turnTools,
       maxOutputTokens,
       temperature,
+      reasoningEffort,
       fetchImpl,
       signal,
     });

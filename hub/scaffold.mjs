@@ -49,8 +49,8 @@ export function scaffoldAgent(hub, { key, name, icon, purpose, runner, provider,
   scaffoldAgentFiles(hub.root, spec, { hiredBy, role, why });
 
   const next = JSON.parse(JSON.stringify(cfg));
-  const chosenRunner = runner || cfg.queue?.default_runner || cfg.provider?.default || 'gemini';
-  const chosenProvider = provider || (isApiProvider(chosenRunner) ? chosenRunner : cfg.provider?.default || 'gemini');
+  const chosenRunner = runner || cfg.queue?.default_runner || cfg.provider?.default || 'groq';
+  const chosenProvider = provider || (isApiProvider(chosenRunner) ? chosenRunner : cfg.provider?.default || 'groq');
   next.agents[key] = {
     ...buildAgentConfigEntry(spec, {
       runner: chosenRunner,
@@ -80,7 +80,7 @@ export function applySetupToLocalHub(hub, payload = {}) {
   const cur = hub.config();
   const built = buildTeamConfig({
     teamName: payload.team_name ?? cur.setup?.team_name,
-    provider: payload.provider ?? cur.provider?.default ?? 'gemini',
+    provider: payload.provider ?? cur.provider?.default ?? 'groq',
     tier: payload.tier ?? cur.provider?.tier ?? 'free',
     model: payload.model || process.env.MYAGENTS_MODEL || '',
     runner: payload.runner ?? '',

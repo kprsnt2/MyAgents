@@ -2,7 +2,7 @@
 // Command-line client for a running hub.
 //   node hub/cli.mjs say "<message>" [--room team|dm-chief|...]   talk in the team chat (@mention agents)
 //   node hub/cli.mjs room [team] [--limit 20]                      read the latest chat messages
-//   node hub/cli.mjs add "<link or text>" [--agent chief|scout|maker|buzz] [--mode m] [--runner gemini|claude|agy] [--model m] [--file path]...
+//   node hub/cli.mjs add "<link or text>" [--agent chief|scout|maker|buzz] [--mode m] [--runner groq|gemini|claude|agy] [--model m] [--file path]...
 //   node hub/cli.mjs list [--status needs_you] [--agent chief] [--limit 20]
 //   node hub/cli.mjs show <taskId>
 //   node hub/cli.mjs reply <taskId> "<message>"

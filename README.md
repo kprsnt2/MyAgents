@@ -10,7 +10,7 @@ Chat with your agents in `#team` or private DMs, assign tasks, let **Chief** del
 
 ## One-Click Cloud Deploy
 
-[![Deploy with Vercel](https://vercel.com/button)](https://vercel.com/new/clone?repository-url=https%3A%2F%2Fgithub.com%2Fkprsnt2%2FMyAgents&env=GEMINI_API_KEY,MYAGENTS_PROVIDER,MYAGENTS_TIER,MYAGENTS_MAX_OUTPUT_TOKENS,MYAGENTS_ACCESS_KEY&envDescription=Add%20at%20least%20one%20AI%20provider%20API%20key%20and%20an%20optional%20access%20password.&project-name=myagents&repository-name=MyAgents)
+[![Deploy with Vercel](https://vercel.com/button)](https://vercel.com/new/clone?repository-url=https%3A%2F%2Fgithub.com%2Fkprsnt2%2FMyAgents&env=GROQ_API_KEY,MYAGENTS_PROVIDER,MYAGENTS_TIER,MYAGENTS_MAX_OUTPUT_TOKENS,MYAGENTS_ACCESS_KEY&envDescription=Add%20at%20least%20one%20AI%20provider%20API%20key%20and%20an%20optional%20access%20password.&project-name=myagents&repository-name=MyAgents)
 [![Deploy to Cloudflare Workers](https://deploy.workers.cloudflare.com/button)](https://deploy.workers.cloudflare.com/?url=https%3A%2F%2Fgithub.com%2Fkprsnt2%2FMyAgents)
 
 > **Important for public deployments:** Set `MYAGENTS_ACCESS_KEY` in your Vercel or Cloudflare environment variables so strangers cannot access your hub or spend your API quota.
@@ -39,6 +39,7 @@ Add one or more provider API keys in your deployment environment variables (or l
 
 | Provider | Env Variable | Free Tier Option | Paid Tier Option | Data & Training Notes |
 |---|---|---|---|---|
+| **Groq** *(default)* | `GROQ_API_KEY` | `openai/gpt-oss-120b`, `openai/gpt-oss-20b`, `llama-3.3-70b-versatile`, `llama-3.1-8b-instant`, `qwen/qwen3-32b` | `openai/gpt-oss-120b`, `openai/gpt-oss-20b`, `llama-3.3-70b-versatile`, `llama-3.1-8b-instant`, `qwen/qwen3-32b` | **Free tier:** Rate-limited; review Groq privacy terms before sending secrets. **Paid/Enterprise:** Commercial API privacy / ZDR options. |
 | **Google Gemini** | `GEMINI_API_KEY` (or `GOOGLE_API_KEY`) | `gemini-flash-latest`, `gemini-3.5-flash-lite`, `gemini-2.5-flash`, `gemini-2.5-pro` | `gemini-flash-latest`, `gemini-3.5-flash-lite`, `gemini-2.5-flash`, `gemini-2.5-pro` | **Free tier:** Google uses AI Studio free prompts/outputs for product improvement & training. **Paid tier:** Not used for training. |
 | **OpenRouter** | `OPENROUTER_API_KEY` | `:free` models (`llama-3.3-70b-instruct:free`, `deepseek-chat-v3-0324:free`, etc.) | Any paid OpenRouter model (`openai/gpt-4.1-mini`, `anthropic/claude-sonnet-4`, etc.) | **Free tier:** `:free` upstream endpoints frequently log and train on prompts. **Paid tier:** Follows commercial/ZDR policies. |
 | **NVIDIA NIM** | `NVIDIA_API_KEY` | Developer trial credits (`meta/llama-3.3-70b-instruct`, `qwen/qwen2.5-coder-32b-instruct`, `deepseek-ai/deepseek-r1`) | NVIDIA NIM Production / Enterprise | **Free tier:** Developer preview endpoints may log telemetry/prompts. **Paid/Enterprise:** Private boundary. |
@@ -84,8 +85,8 @@ Vercel serves `hub/public/` via CDN and runs `/api/*` through `api/index.mjs` (c
 
 1. Click **Deploy with Vercel** above, or go to **Vercel → Add New Project → Import** your fork of `MyAgents`.
 2. Open **Project Settings → Environment Variables** and add:
-   - At least one API key, e.g. `GEMINI_API_KEY` or `OPENROUTER_API_KEY`
-   - `MYAGENTS_PROVIDER` (e.g. `gemini`, `openrouter`, `nvidia`, `openai`, `anthropic`, `deepseek`)
+   - At least one API key, e.g. `GROQ_API_KEY` or `GEMINI_API_KEY`
+   - `MYAGENTS_PROVIDER` (e.g. `groq`, `gemini`, `openrouter`, `nvidia`, `openai`, `anthropic`, `deepseek`)
    - `MYAGENTS_TIER` (`free` or `paid`)
    - `MYAGENTS_MAX_OUTPUT_TOKENS` (`8192` default — lower e.g. `2048` or `4096` to reduce costs)
    - `MYAGENTS_ACCESS_KEY` (recommended password to lock public access)
@@ -108,10 +109,10 @@ Cloudflare Workers serves `hub/public/` via `[assets]` and routes `/api/*` to `c
    ```
 2. Add your API key(s) and optional access password as Cloudflare secrets:
    ```bash
-   npx wrangler secret put GEMINI_API_KEY
+   npx wrangler secret put GROQ_API_KEY
    npx wrangler secret put MYAGENTS_ACCESS_KEY
    ```
-   *(You can also set `OPENROUTER_API_KEY`, `NVIDIA_API_KEY`, `OPENAI_API_KEY`, `ANTHROPIC_API_KEY`, or `DEEPSEEK_API_KEY` via `wrangler secret put` or the Cloudflare Dashboard → **Workers & Pages → Settings → Variables and Secrets**.)*
+   *(You can also set `GEMINI_API_KEY`, `OPENROUTER_API_KEY`, `NVIDIA_API_KEY`, `OPENAI_API_KEY`, `ANTHROPIC_API_KEY`, or `DEEPSEEK_API_KEY` via `wrangler secret put` or the Cloudflare Dashboard → **Workers & Pages → Settings → Variables and Secrets**.)*
 3. **Optional Persistence (Recommended for multi-device sync):**
    Create a KV namespace and add it to `wrangler.toml`:
    ```bash
@@ -146,13 +147,14 @@ See `.env.example` for a copy-ready template:
 
 | Variable | Default | Description |
 |---|---|---|
-| `MYAGENTS_PROVIDER` | Auto-detected / `gemini` | Default provider (`gemini`, `openrouter`, `nvidia`, `openai`, `anthropic`, `deepseek`) |
+| `MYAGENTS_PROVIDER` | Auto-detected / `groq` | Default provider (`groq`, `gemini`, `openrouter`, `nvidia`, `openai`, `anthropic`, `deepseek`) |
 | `MYAGENTS_TIER` | `free` | Default tier (`free` or `paid`) |
 | `MYAGENTS_MODEL` | Provider default | Optional default model ID override |
 | `MYAGENTS_MAX_OUTPUT_TOKENS` | `8192` | Max output tokens per agent response (cost guard) |
 | `MYAGENTS_MAX_OUTPUT_CAP` | `8192` | Hard server ceiling on output tokens (cannot be raised above this in UI) |
 | `MYAGENTS_MAX_TURNS` | `6` | Max tool-calling turns per task run |
 | `MYAGENTS_ACCESS_KEY` | *(empty)* | Optional password required to sign in to cloud deployments |
+| `GROQ_API_KEY` | — | Groq API key (default provider) |
 | `GEMINI_API_KEY` / `GOOGLE_API_KEY` | — | Google Gemini API key |
 | `OPENROUTER_API_KEY` | — | OpenRouter API key |
 | `NVIDIA_API_KEY` | — | NVIDIA NIM API key |
@@ -170,7 +172,7 @@ api/index.mjs             Vercel Serverless Function entrypoint
 cloudflare/worker.mjs     Cloudflare Workers entrypoint
 hub/
   cloud-handler.mjs       Stateless/KV serverless API + agent loop
-  providers.mjs           6 API provider adapters + 8K output cap
+  providers.mjs           7 API provider adapters + 8K output cap
   defaults.mjs            Default 4 agents, manuals, modes, setup config builder
   server.mjs              Local Node.js HTTP + SSE server
   worker.mjs              Local task queue runner (CLI + API providers)

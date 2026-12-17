@@ -275,7 +275,7 @@ export function slugifyAgentKey(raw, fallbackIndex = 1) {
 /**
  * Build a complete agent config entry for a provider/runner setup.
  */
-export function buildAgentConfigEntry(spec, { runner = 'gemini', provider = 'gemini', tier = 'free', model = '' } = {}) {
+export function buildAgentConfigEntry(spec, { runner = 'groq', provider = 'groq', tier = 'free', model = '' } = {}) {
   const isBuzz = !!spec.isBuzz || spec.key === 'buzz';
   const isChief = !!spec.isChief || spec.key === 'chief';
   // Leave agent-level model empty unless explicitly overridden so team provider.model and MYAGENTS_MODEL env apply cleanly.
@@ -288,7 +288,7 @@ export function buildAgentConfigEntry(spec, { runner = 'gemini', provider = 'gem
     tagline: spec.tagline || (spec.purpose ? (spec.purpose.length > 140 ? spec.purpose.slice(0, 137) + '…' : spec.purpose) : 'Autonomous personal sub-agent'),
     aliases: Array.isArray(spec.aliases) ? spec.aliases : [],
     runner,
-    runners_allowed: ['claude', 'agy', 'nvidia', 'openai', 'anthropic', 'openrouter', 'deepseek', 'gemini'],
+    runners_allowed: ['claude', 'agy', 'groq', 'nvidia', 'openai', 'anthropic', 'openrouter', 'deepseek', 'gemini'],
     provider,
     model: chosenModel,
     max_minutes: spec.max_minutes || (isBuzz ? 10 : isChief ? 20 : 30),
@@ -318,7 +318,7 @@ export function buildAgentConfigEntry(spec, { runner = 'gemini', provider = 'gem
  */
 export function buildTeamConfig({
   teamName = DEFAULT_TEAM_NAME,
-  provider = 'gemini',
+  provider = 'groq',
   tier = 'free',
   model = '',
   runner = '',
@@ -328,7 +328,7 @@ export function buildTeamConfig({
   count = 4,
   setupCompleted = false,
 } = {}) {
-  const activeProvider = isApiProvider(provider) ? provider : 'gemini';
+  const activeProvider = isApiProvider(provider) ? provider : 'groq';
   const activeRunner = runner || activeProvider;
   const cappedTokens = Math.max(128, Math.min(32768, Number(maxOutputTokens) || DEFAULT_MAX_OUTPUT_TOKENS));
 

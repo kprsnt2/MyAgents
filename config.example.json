@@ -4,7 +4,7 @@
     "team_name": "MyAgents"
   },
   "provider": {
-    "default": "gemini",
+    "default": "groq",
     "tier": "free",
     "model": "",
     "max_output_tokens": 8192,
@@ -32,7 +32,7 @@
     "max_asks_per_task": 2,
     "max_parked_per_agent": 10,
     "max_auto_continues": 2,
-    "default_runner": "gemini"
+    "default_runner": "groq"
   },
   "notify": {
     "windows_toast": true,
@@ -80,10 +80,11 @@
         "coordinator",
         "admin"
       ],
-      "runner": "gemini",
+      "runner": "groq",
       "runners_allowed": [
         "claude",
         "agy",
+        "groq",
         "nvidia",
         "openai",
         "anthropic",
@@ -91,7 +92,7 @@
         "deepseek",
         "gemini"
       ],
-      "provider": "gemini",
+      "provider": "groq",
       "model": "",
       "max_minutes": 20,
       "max_output_tokens": 8192,
@@ -143,10 +144,11 @@
         "find",
         "news"
       ],
-      "runner": "gemini",
+      "runner": "groq",
       "runners_allowed": [
         "claude",
         "agy",
+        "groq",
         "nvidia",
         "openai",
         "anthropic",
@@ -154,7 +156,7 @@
         "deepseek",
         "gemini"
       ],
-      "provider": "gemini",
+      "provider": "groq",
       "model": "",
       "max_minutes": 35,
       "max_output_tokens": 8192,
@@ -201,10 +203,11 @@
         "doer",
         "build"
       ],
-      "runner": "gemini",
+      "runner": "groq",
       "runners_allowed": [
         "claude",
         "agy",
+        "groq",
         "nvidia",
         "openai",
         "anthropic",
@@ -212,7 +215,7 @@
         "deepseek",
         "gemini"
       ],
-      "provider": "gemini",
+      "provider": "groq",
       "model": "",
       "max_minutes": 40,
       "max_output_tokens": 8192,
@@ -257,10 +260,11 @@
         "vibes",
         "chatty"
       ],
-      "runner": "gemini",
+      "runner": "groq",
       "runners_allowed": [
         "claude",
         "agy",
+        "groq",
         "nvidia",
         "openai",
         "anthropic",
@@ -268,7 +272,7 @@
         "deepseek",
         "gemini"
       ],
-      "provider": "gemini",
+      "provider": "groq",
       "model": "",
       "max_minutes": 10,
       "max_output_tokens": 350,

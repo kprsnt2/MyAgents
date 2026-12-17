@@ -714,7 +714,7 @@ export class Worker {
       if (isApi) {
         entry.abort = new AbortController();
         this.running.set(taskId, entry);
-        const providerId = runner === 'api' ? (cfg.provider?.default || 'gemini') : runner;
+        const providerId = runner === 'api' ? (cfg.provider?.default || 'groq') : runner;
         const secrets = readJson(path.join(hub.dataDir, 'secrets.json'), {}) || {};
         const { key: apiKey } = resolveApiKey(providerId, { env: process.env, secrets });
         if (!apiKey) {

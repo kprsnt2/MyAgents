@@ -1,7 +1,7 @@
 # MyAgents: guide for AI sessions opened in this folder
 
 This folder is the **MyAgents** generalized multi-agent system:
-- Local hub (`hub/server.mjs`, `http://127.0.0.1:8790`) with file-backed tasks, chat rooms, CLI runners (`claude`, `agy`), and 6 HTTP API providers (`gemini`, `openrouter`, `nvidia`, `openai`, `anthropic`, `deepseek`).
+- Local hub (`hub/server.mjs`, `http://127.0.0.1:8790`) with file-backed tasks, chat rooms, CLI runners (`claude`, `agy`), and 7 HTTP API providers (`groq`, `gemini`, `openrouter`, `nvidia`, `openai`, `anthropic`, `deepseek`).
 - Cloud/serverless adapters (`hub/cloud-handler.mjs`, `api/index.mjs` for Vercel, `cloudflare/worker.mjs` + `wrangler.toml` for Cloudflare Workers).
 
 ## Default Team

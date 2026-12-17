@@ -20,11 +20,11 @@ import {
 import { buildTeamConfig, defaultAgentSpecs, STANDING_RULES } from '../defaults.mjs';
 import { createHub } from '../hub.mjs';
 import { applySetupToLocalHub } from '../scaffold.mjs';
-import { handleCloudRequest } from '../cloud-handler.mjs';
+import { handleCloudRequest, createInitialCloudState } from '../cloud-handler.mjs';
 import { makeConfig, makeRoot, waitFor, settled } from './helpers.mjs';
 
-test('providers: all 6 providers build requests, parse responses, and include free/paid training notices', () => {
-  assert.deepEqual(API_PROVIDER_IDS.sort(), ['anthropic', 'deepseek', 'gemini', 'nvidia', 'openai', 'openrouter']);
+test('providers: all 7 providers build requests, parse responses, and include free/paid training notices', () => {
+  assert.deepEqual([...API_PROVIDER_IDS].sort(), ['anthropic', 'deepseek', 'gemini', 'groq', 'nvidia', 'openai', 'openrouter']);
   for (const id of API_PROVIDER_IDS) {
     const p = PROVIDERS[id];
     assert.ok(p.trainingNotice.free.length > 20, `${id} has free tier training notice`);
@@ -421,6 +421,106 @@ test('Gemini default is gemini-flash-latest and MYAGENTS_MODEL env override work
     assert.equal(chatRes.status, 201);
     assert.ok(seenUrls.length >= 1);
     assert.ok(seenUrls.every((u) => u.includes('/models/gemini-3.5-flash-lite:generateContent')), `expected MYAGENTS_MODEL override, got ${seenUrls.join(', ')}`);
+  } finally {
+    globalThis.fetch = origFetch;
+  }
+});
+
+test('Groq support: openai/gpt-oss-120b is default with GROQ_API_KEY and keeps 8192 max output tokens', async () => {
+  assert.equal(PROVIDERS.groq.endpoint, 'https://api.groq.com/openai/v1/chat/completions');
+  assert.deepEqual(PROVIDERS.groq.envKeys, ['GROQ_API_KEY']);
+  assert.equal(PROVIDERS.groq.defaultModel.free, 'openai/gpt-oss-120b');
+  assert.equal(PROVIDERS.groq.defaultModel.paid, 'openai/gpt-oss-120b');
+  assert.equal(PROVIDERS.groq.cheapModel, 'openai/gpt-oss-120b');
+
+  const req = buildProviderRequest({
+    provider: 'groq',
+    apiKey: 'gsk-test-123',
+    messages: [{ role: 'user', content: 'Hello Groq' }],
+  });
+  assert.equal(req.url, 'https://api.groq.com/openai/v1/chat/completions');
+  assert.equal(req.model, 'openai/gpt-oss-120b');
+  assert.equal(req.headers.authorization, 'Bearer gsk-test-123');
+  assert.equal(req.body.model, 'openai/gpt-oss-120b');
+  assert.equal(req.body.max_completion_tokens, 8192);
+  assert.equal(req.maxOutputTokens, 8192);
+
+  // buildTeamConfig defaults to groq
+  const defCfg = buildTeamConfig();
+  assert.equal(defCfg.provider.default, 'groq');
+  assert.equal(defCfg.provider.max_output_tokens, 8192);
+  assert.equal(defCfg.queue.default_runner, 'groq');
+  assert.equal(defCfg.agents.chief.provider, 'groq');
+  assert.equal(defCfg.agents.chief.runner, 'groq');
+  assert.ok(defCfg.agents.chief.runners_allowed.includes('groq'));
+
+  // Initial cloud state auto-detects groq when GROQ_API_KEY is present (even alongside another key)
+  const env = { GROQ_API_KEY: 'gsk-live-test', GEMINI_API_KEY: 'gk-other' };
+  const fresh = createInitialCloudState(env);
+  assert.equal(fresh.config.provider.default, 'groq');
+  assert.equal(fresh.config.provider.max_output_tokens, 4096);
+  assert.equal(fresh.config.provider.max_turns, 4);
+  assert.equal(fresh.config.chat.max_agent_hops, 2);
+  assert.equal(fresh.config.agents.chief.provider, 'groq');
+  assert.equal(fresh.config.agents.chief.runner, 'groq');
+
+  const setupRes = await handleCloudRequest(
+    new Request('https://example.workers.dev/api/setup', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ use_defaults: true, provider: 'groq', tier: 'free', max_output_tokens: 4096 }),
+    }),
+    env,
+  );
+  assert.equal(setupRes.status, 200);
+  const stateJson = await setupRes.json();
+  assert.equal(stateJson.provider.default, 'groq');
+  assert.equal(stateJson.providers.groq.configured, true);
+
+  const origFetch = globalThis.fetch;
+  const calls = [];
+  globalThis.fetch = async (url, init) => {
+    calls.push({ url: String(url), body: JSON.parse(init.body) });
+    return new Response(
+      JSON.stringify({
+        choices: [{ message: { content: 'Hello from Groq gpt-oss-120b!' } }],
+        usage: { prompt_tokens: 8, completion_tokens: 12, total_tokens: 20 },
+      }),
+      { status: 200, headers: { 'content-type': 'application/json' } },
+    );
+  };
+  try {
+    const chatRes = await handleCloudRequest(
+      new Request('https://example.workers.dev/api/rooms/team/messages', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ text: 'Say hi' }),
+      }),
+      env,
+    );
+    assert.equal(chatRes.status, 201);
+    assert.equal(calls.length, 2, 'Chief + Buzz calls');
+    assert.equal(calls[0].url, 'https://api.groq.com/openai/v1/chat/completions');
+    assert.equal(calls[0].body.model, 'openai/gpt-oss-120b');
+    assert.equal(calls[0].body.max_completion_tokens, 1024);
+    assert.equal(calls[0].body.reasoning_effort, 'low');
+    assert.equal(calls[1].body.max_completion_tokens, 250);
+    assert.equal(calls[1].body.reasoning_effort, 'low');
+
+    // Cloud work task keeps full task output cap (4096) and normal reasoning effort
+    calls.length = 0;
+    const taskRes = await handleCloudRequest(
+      new Request('https://example.workers.dev/api/tasks', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ text: 'Write a short plan', agent: 'maker' }),
+      }),
+      env,
+    );
+    assert.equal(taskRes.status, 201);
+    assert.ok(calls.length >= 1);
+    assert.equal(calls[0].body.max_completion_tokens, 4096);
+    assert.equal(calls[0].body.reasoning_effort, undefined);
   } finally {
     globalThis.fetch = origFetch;
   }

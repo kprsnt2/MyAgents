@@ -1,4 +1,4 @@
-// Adapters for agent CLIs (claude, agy) and direct HTTP API providers (nvidia, openai, anthropic, openrouter, deepseek, gemini).
+// Adapters for agent CLIs (claude, agy) and direct HTTP API providers (groq, nvidia, openai, anthropic, openrouter, deepseek, gemini).
 import fs from 'node:fs';
 import path from 'node:path';
 import { truncate, safeJoin, ensureDir, readText } from './lib/util.mjs';

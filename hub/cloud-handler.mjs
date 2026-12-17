@@ -49,19 +49,24 @@ function truncate(s, n) {
   return str.length > n ? str.slice(0, Math.max(0, n - 1)) + '…' : str;
 }
 
+const CLOUD_DEFAULT_MAX_OUTPUT_TOKENS = 4096;
+const CLOUD_CHAT_MAX_OUTPUT_TOKENS = 1024;
+const CLOUD_BUZZ_MAX_OUTPUT_TOKENS = 250;
+const CLOUD_DEFAULT_MAX_TURNS = 4;
+
 function detectDefaultProvider(env = {}) {
   if (env.MYAGENTS_PROVIDER && isApiProvider(env.MYAGENTS_PROVIDER)) return env.MYAGENTS_PROVIDER;
   for (const id of API_PROVIDER_IDS) {
     if (resolveApiKey(id, { env }).key) return id;
   }
-  return 'gemini';
+  return 'groq';
 }
 
 export function createInitialCloudState(env = {}) {
   const provider = detectDefaultProvider(env);
   const tier = env.MYAGENTS_TIER === 'paid' ? 'paid' : 'free';
   const model = env.MYAGENTS_MODEL || '';
-  const maxOutputTokens = resolveMaxOutputTokens(env.MYAGENTS_MAX_OUTPUT_TOKENS, env);
+  const maxOutputTokens = resolveMaxOutputTokens(env.MYAGENTS_MAX_OUTPUT_TOKENS || CLOUD_DEFAULT_MAX_OUTPUT_TOKENS, env);
   const built = buildTeamConfig({
     teamName: DEFAULT_TEAM_NAME,
     provider,
@@ -72,6 +77,8 @@ export function createInitialCloudState(env = {}) {
     useDefaults: true,
     setupCompleted: false,
   });
+  built.provider.max_turns = Math.max(1, Math.min(20, Number(env.MYAGENTS_MAX_TURNS) || CLOUD_DEFAULT_MAX_TURNS));
+  built.chat.max_agent_hops = 2;
   const specs = built._specs || [];
   delete built._specs;
 
@@ -241,9 +248,9 @@ function agentsInfo(state) {
     name: a.name || key,
     icon: a.icon || '🤖',
     tagline: a.tagline || '',
-    runner: a.runner || c.provider?.default || 'gemini',
+    runner: a.runner || c.provider?.default || 'groq',
     runners_allowed: a.runners_allowed || API_PROVIDER_IDS,
-    provider: a.provider || c.provider?.default || 'gemini',
+    provider: a.provider || c.provider?.default || 'groq',
     model: a.model || '',
     max_output_tokens: a.max_output_tokens || c.provider?.max_output_tokens || DEFAULT_MAX_OUTPUT_TOKENS,
     max_minutes: a.max_minutes || 20,
@@ -357,14 +364,21 @@ async function executeCloudAgent(state, env, { agentKey, prompt, mode = 'task', 
     }
   }
   if (!apiKey) {
-    const envHint = PROVIDERS[candidateProvider]?.envKeys?.[0] || 'GEMINI_API_KEY';
+    const envHint = PROVIDERS[candidateProvider]?.envKeys?.[0] || 'GROQ_API_KEY';
     throw new Error(`No API key found for ${candidateProvider}. Add ${envHint} in your Vercel/Cloudflare project deployment settings (or enter a key in Settings).`);
   }
 
   const tier = cfg.provider?.tier || (env.MYAGENTS_TIER === 'paid' ? 'paid' : 'free');
   const envCap = resolveMaxOutputTokens(env.MYAGENTS_MAX_OUTPUT_CAP || env.MYAGENTS_MAX_OUTPUT_TOKENS, env);
-  const configuredCap = resolveMaxOutputTokens(agentCfg.max_output_tokens || cfg.provider?.max_output_tokens, { ...env, maxOutputCap: envCap });
-  const maxOutputTokens = agentCfg.chime_in || agentKey === 'buzz' ? Math.min(configuredCap, BUZZ_MAX_OUTPUT_TOKENS) : configuredCap;
+  const teamCap = cfg.provider?.max_output_tokens ? resolveMaxOutputTokens(cfg.provider.max_output_tokens, { ...env, maxOutputCap: envCap }) : envCap;
+  const configuredCap = resolveMaxOutputTokens(agentCfg.max_output_tokens || teamCap, { ...env, maxOutputCap: Math.min(envCap, teamCap) });
+  const isBuzzAgent = !!(agentCfg.chime_in || agentKey === 'buzz');
+  const maxOutputTokens = isBuzzAgent
+    ? Math.min(configuredCap, BUZZ_MAX_OUTPUT_TOKENS, CLOUD_BUZZ_MAX_OUTPUT_TOKENS)
+    : isChat
+      ? Math.min(configuredCap, CLOUD_CHAT_MAX_OUTPUT_TOKENS)
+      : configuredCap;
+  const reasoningEffort = isChat || isBuzzAgent ? 'low' : '';
   const model = resolveAgentModel({ agentCfg, providerConfig: cfg.provider, providerId, env });
 
   state.files[agentKey] ||= {};
@@ -385,7 +399,7 @@ async function executeCloudAgent(state, env, { agentKey, prompt, mode = 'task', 
     teamRoster,
     '',
     '## User profile',
-    truncate(state.meText || '(not provided yet)', 2000),
+    truncate(state.meText || '(not provided yet)', isChat ? 800 : 1200),
   ].join('\n');
 
   const delegated = [];
@@ -481,7 +495,7 @@ async function executeCloudAgent(state, env, { agentKey, prompt, mode = 'task', 
         if (name === 'workspace_read') {
           const p = sanitizeCloudRelPath(args.path);
           if (!p || !Object.hasOwn(agentFiles, p)) return '(file not found)';
-          return truncate(agentFiles[p], 12000);
+          return truncate(agentFiles[p], 6000);
         }
         if (name === 'workspace_write') {
           const p = sanitizeCloudRelPath(args.path || 'outputs/note.md');
@@ -491,7 +505,7 @@ async function executeCloudAgent(state, env, { agentKey, prompt, mode = 'task', 
         }
         if (name === 'workspace_list') return Object.keys(agentFiles).join('\n') || '(empty)';
         if (name === 'web_fetch') {
-          return safeWebFetch(args.url, { maxChars: 10000 });
+          return safeWebFetch(args.url, { maxChars: 5000 });
         }
         if (name === 'delegate_task') {
           const target = String(args.agent || '').toLowerCase();
@@ -514,7 +528,7 @@ async function executeCloudAgent(state, env, { agentKey, prompt, mode = 'task', 
       }
     : null;
 
-  const maxTurns = isChat ? (tools.length ? 3 : 1) : Math.min(Number(cfg.provider?.max_turns) || 6, 8);
+  const maxTurns = isChat ? (tools.length ? 2 : 1) : Math.min(Number(cfg.provider?.max_turns) || CLOUD_DEFAULT_MAX_TURNS, CLOUD_DEFAULT_MAX_TURNS);
   const res = await runAgentLoop({
     provider: providerId,
     apiKey,
@@ -526,6 +540,7 @@ async function executeCloudAgent(state, env, { agentKey, prompt, mode = 'task', 
     executeTool,
     maxOutputTokens,
     maxTurns,
+    reasoningEffort,
     onEvent: (ev) => activity.push({ at: nowIso(), ...ev }),
   });
 
@@ -536,7 +551,7 @@ async function runBuzzComment(state, env, room, byokKeys, contextSummary) {
   const buzzEntry = Object.entries(state.config.agents || {}).find(([, a]) => a.chime_in && a.comment_on_actions !== false);
   if (!buzzEntry) return null;
   const [buzzKey, buzzCfg] = buzzEntry;
-  const recent = (room.messages || []).slice(-6).map((m) => `${m.from}: ${truncate(m.text, 260)}`).join('\n');
+  const recent = (room.messages || []).slice(-4).map((m) => `${m.from}: ${truncate(m.text, 200)}`).join('\n');
   const prompt = [
     `Recent messages in #${room.name}:`,
     recent,
@@ -651,12 +666,14 @@ export async function handleCloudRequest(req, env = {}) {
       tier: body.tier ?? state.config.provider?.tier ?? 'free',
       model: body.model || env.MYAGENTS_MODEL || '',
       runner: body.provider ?? state.config.provider?.default ?? detectDefaultProvider(env),
-      maxOutputTokens: resolveMaxOutputTokens(body.max_output_tokens ?? state.config.provider?.max_output_tokens, env),
+      maxOutputTokens: resolveMaxOutputTokens(body.max_output_tokens ?? state.config.provider?.max_output_tokens ?? CLOUD_DEFAULT_MAX_OUTPUT_TOKENS, env),
       useDefaults: body.use_defaults !== false && !(Array.isArray(body.agents) && body.agents.length > 0),
       customAgents: body.agents || [],
       count: body.count,
       setupCompleted: true,
     });
+    built.provider.max_turns = Math.max(1, Math.min(20, Number(env.MYAGENTS_MAX_TURNS ?? state.config.provider?.max_turns) || CLOUD_DEFAULT_MAX_TURNS));
+    built.chat.max_agent_hops = state.config.chat?.max_agent_hops ?? 2;
     const specs = built._specs || [];
     delete built._specs;
     state.config = { ...state.config, setup: built.setup, provider: built.provider, chat: built.chat, queue: built.queue, agents: built.agents };
@@ -796,7 +813,7 @@ export async function handleCloudRequest(req, env = {}) {
       targets = [def && Object.hasOwn(agents, def) ? def : route(text, { agents: keys }).agent];
     }
 
-    const history = room.messages.slice(-14).map((x) => `${x.from}: ${truncate(x.text, 600)}`).join('\n');
+    const history = room.messages.slice(-8).map((x) => `${x.from}: ${truncate(x.text, 400)}`).join('\n');
     const createdTasks = [];
 
     for (const agentKey of targets.slice(0, 3)) {
@@ -813,7 +830,7 @@ export async function handleCloudRequest(req, env = {}) {
           room.messages.push({ id: uid('m'), room: room.id, from: agentKey, kind: 'chat', at: nowIso(), text: res.text, reply_to: userMsg.id });
         }
         // Execute any delegated sub-agent tasks synchronously in cloud mode
-        for (const d of (res.delegated || []).slice(0, 2)) {
+        for (const d of (res.delegated || []).slice(0, 1)) {
           const taskId = uid('t');
           const taskRec = {
             id: taskId,
@@ -918,7 +935,7 @@ export async function handleCloudRequest(req, env = {}) {
     const text = String(body.text || '').trim();
     if (!text) return jsonRes({ error: 'Empty reply' }, 400);
     task.messages.push({ role: 'user', text, at: nowIso() });
-    const history = task.messages.map((x) => `${x.role}: ${truncate(x.text, 1200)}`).join('\n\n');
+    const history = task.messages.slice(-8).map((x) => `${x.role}: ${truncate(x.text, 600)}`).join('\n\n');
     try {
       const res = await executeCloudAgent(state, env, { agentKey: task.agent, prompt: history, mode: task.mode, isChat: false, byokKeys, roomId: task.room || 'team' });
       const parsed = parseStatus(res.text);
