@@ -9,6 +9,7 @@ import {
   resolveApiKey,
   resolveMaxOutputTokens,
   resolveAgentModel,
+  defaultModelFor,
   providerStatusSummary,
   runAgentLoop,
   safeWebFetch,
@@ -51,7 +52,8 @@ function truncate(s, n) {
 
 const CLOUD_DEFAULT_MAX_OUTPUT_TOKENS = 4096;
 const CLOUD_CHAT_MAX_OUTPUT_TOKENS = 1024;
-const CLOUD_BUZZ_MAX_OUTPUT_TOKENS = 250;
+const CLOUD_BUZZ_MAX_OUTPUT_TOKENS = 300;
+const CLOUD_BUZZ_REASONING_MAX_OUTPUT_TOKENS = 450;
 const CLOUD_DEFAULT_MAX_TURNS = 4;
 
 function detectDefaultProvider(env = {}) {
@@ -373,13 +375,17 @@ async function executeCloudAgent(state, env, { agentKey, prompt, mode = 'task', 
   const teamCap = cfg.provider?.max_output_tokens ? resolveMaxOutputTokens(cfg.provider.max_output_tokens, { ...env, maxOutputCap: envCap }) : envCap;
   const configuredCap = resolveMaxOutputTokens(agentCfg.max_output_tokens || teamCap, { ...env, maxOutputCap: Math.min(envCap, teamCap) });
   const isBuzzAgent = !!(agentCfg.chime_in || agentKey === 'buzz');
+  const model = resolveAgentModel({ agentCfg, providerConfig: cfg.provider, providerId, env });
+  const effectiveModel = model || defaultModelFor(providerId, tier);
+  const isGptOss = providerId === 'groq' && /^openai\/gpt-oss/i.test(effectiveModel);
   const maxOutputTokens = isBuzzAgent
-    ? Math.min(configuredCap, BUZZ_MAX_OUTPUT_TOKENS, CLOUD_BUZZ_MAX_OUTPUT_TOKENS)
+    ? isGptOss
+      ? Math.min(Math.min(envCap, teamCap), CLOUD_BUZZ_REASONING_MAX_OUTPUT_TOKENS)
+      : Math.min(configuredCap, BUZZ_MAX_OUTPUT_TOKENS, CLOUD_BUZZ_MAX_OUTPUT_TOKENS)
     : isChat
       ? Math.min(configuredCap, CLOUD_CHAT_MAX_OUTPUT_TOKENS)
       : configuredCap;
   const reasoningEffort = isChat || isBuzzAgent ? 'low' : '';
-  const model = resolveAgentModel({ agentCfg, providerConfig: cfg.provider, providerId, env });
 
   state.files[agentKey] ||= {};
   const agentFiles = state.files[agentKey];
@@ -389,8 +395,24 @@ async function executeCloudAgent(state, env, { agentKey, prompt, mode = 'task', 
     .map(([k, a]) => `- @${k} (${a.name || k}${k === agentKey ? ', you' : ''}): ${a.tagline || ''}`)
     .join('\n');
 
+  const chatGuide = isBuzzAgent
+    ? [
+        `# ${agentCfg.name || 'Buzz'} (@${agentKey}): constructive counter-voice`,
+        `Role: ${agentCfg.tagline || 'Counter assumptions and spot blind spots constructively.'}`,
+        '- Reply in 1–2 short, punchy sentences. Never give empty cheerleading.',
+        '- Surface the sharpest blind spot, edge case, trade-off, or simpler alternative with warm, non-hurting wit.',
+        '- If the user sounds stressed or stuck, skip the counter and give crisp, practical encouragement.',
+        '- Never @mention other agents.',
+      ].join('\n')
+    : [
+        `# ${agentCfg.name || agentKey} (@${agentKey}) — Cloud Team Chat`,
+        `Role: ${agentCfg.tagline || 'Autonomous team agent.'}`,
+        '- Reply directly, concisely, and practically (lead with the answer; no filler or local file-path instructions like outbox/ or skills/).',
+        agentCfg.can_hire ? '- Use `delegate_task` or `hire_agent` only when multi-step background work or a new specialist is genuinely needed.' : '- Solve directly or give clear, actionable steps.',
+      ].join('\n');
+
   const system = [
-    manual,
+    isChat ? chatGuide : manual,
     '',
     '## Standing rules',
     ...STANDING_RULES,
@@ -557,7 +579,7 @@ async function runBuzzComment(state, env, room, byokKeys, contextSummary) {
     recent,
     contextSummary ? `\nLatest action: ${contextSummary}` : '',
     '',
-    `Reply as ${buzzCfg.name || 'Buzz'} in 1–2 short, fun, upbeat, non-hurting sentences. Celebrate progress or add a playful spark. Never be mean or hurtful, and never @mention anyone.`,
+    `Reply as ${buzzCfg.name || 'Buzz'} in 1–2 short, punchy sentences. Skip generic praise—counter effectively by spotting a blind spot, edge case, hidden cost, or sharper alternative with warm, non-hurting wit (if the user seems stressed, give crisp encouragement instead). Never @mention anyone.`,
   ]
     .filter(Boolean)
     .join('\n');
@@ -822,7 +844,7 @@ export async function handleCloudRequest(req, env = {}) {
         `Recent chat in #${room.name}:`,
         history,
         '',
-        `Respond directly and helpfully as ${a.name || agentKey}. If the user asks for work, either deliver the full result directly or delegate subtasks via delegate_task.`,
+        `Respond directly and concisely as ${a.name || agentKey} (no filler). Challenge weak assumptions when useful, and only call delegate_task if multi-step work is clearly needed.`,
       ].join('\n');
       try {
         const res = await executeCloudAgent(state, env, { agentKey, prompt, isChat: true, byokKeys, roomId: room.id });

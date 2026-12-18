@@ -21,6 +21,16 @@ import { buildTeamConfig, defaultAgentSpecs, STANDING_RULES } from '../defaults.
 import { createHub } from '../hub.mjs';
 import { applySetupToLocalHub } from '../scaffold.mjs';
 import { handleCloudRequest, createInitialCloudState } from '../cloud-handler.mjs';
+import {
+  CLI_RUNNERS,
+  CLI_DEFAULT_BINS,
+  opencodeArgs,
+  codexArgs,
+  geminiCliArgs,
+  copilotArgs,
+  aiderArgs,
+  createParser,
+} from '../runners.mjs';
 import { makeConfig, makeRoot, waitFor, settled } from './helpers.mjs';
 
 test('providers: all 7 providers build requests, parse responses, and include free/paid training notices', () => {
@@ -431,7 +441,7 @@ test('Groq support: openai/gpt-oss-120b is default with GROQ_API_KEY and keeps 8
   assert.deepEqual(PROVIDERS.groq.envKeys, ['GROQ_API_KEY']);
   assert.equal(PROVIDERS.groq.defaultModel.free, 'openai/gpt-oss-120b');
   assert.equal(PROVIDERS.groq.defaultModel.paid, 'openai/gpt-oss-120b');
-  assert.equal(PROVIDERS.groq.cheapModel, 'openai/gpt-oss-120b');
+  assert.equal(PROVIDERS.groq.cheapModel, 'openai/gpt-oss-20b');
 
   const req = buildProviderRequest({
     provider: 'groq',
@@ -504,8 +514,12 @@ test('Groq support: openai/gpt-oss-120b is default with GROQ_API_KEY and keeps 8
     assert.equal(calls[0].body.model, 'openai/gpt-oss-120b');
     assert.equal(calls[0].body.max_completion_tokens, 1024);
     assert.equal(calls[0].body.reasoning_effort, 'low');
-    assert.equal(calls[1].body.max_completion_tokens, 250);
+    assert.doesNotMatch(calls[0].body.messages[0].content, /outbox\/<slug>/i, 'cloud chat system prompt omits local outbox instructions');
+    assert.equal(calls[1].body.model, 'openai/gpt-oss-20b');
+    assert.equal(calls[1].body.max_completion_tokens, 450);
     assert.equal(calls[1].body.reasoning_effort, 'low');
+    assert.match(calls[1].body.messages[0].content, /constructive counter-voice/i);
+    assert.match(calls[1].body.messages[1].content, /counter effectively/i);
 
     // Cloud work task keeps full task output cap (4096) and normal reasoning effort
     calls.length = 0;
@@ -523,5 +537,69 @@ test('Groq support: openai/gpt-oss-120b is default with GROQ_API_KEY and keeps 8
     assert.equal(calls[0].body.reasoning_effort, undefined);
   } finally {
     globalThis.fetch = origFetch;
+  }
+});
+
+test('local CLI runners: opencode, codex, gemini-cli, copilot, and aider args, parsers, and worker execution', async () => {
+  assert.deepEqual(CLI_RUNNERS, ['claude', 'agy', 'opencode', 'codex', 'gemini-cli', 'copilot', 'aider']);
+  assert.equal(CLI_DEFAULT_BINS['gemini-cli'], 'gemini');
+
+  assert.deepEqual(opencodeArgs({ model: 'opencode/big-pickle', prompt: '-hello' }), ['run', '--format', 'json', '--model', 'opencode/big-pickle', 'Task:\n-hello']);
+  assert.deepEqual(codexArgs({ model: 'gpt-5-codex', prompt: 'fix' }), ['exec', '--json', '--sandbox', 'workspace-write', '--ask-for-approval', 'never', '--model', 'gpt-5-codex', 'fix']);
+  assert.deepEqual(geminiCliArgs({ model: 'gemini-2.5-flash', prompt: 'hi' }), ['--output-format', 'stream-json', '--approval-mode', 'yolo', '--model', 'gemini-2.5-flash', '-p', 'hi']);
+  assert.deepEqual(copilotArgs({ model: 'gpt-5', prompt: 'hi' }), ['-p', 'hi', '--yolo', '--model', 'gpt-5']);
+  assert.deepEqual(aiderArgs({ model: 'sonnet', prompt: 'hi' }), ['--message', 'hi', '--yes-always', '--no-pretty', '--no-stream', '--model', 'sonnet']);
+
+  // Parsers
+  const ocParse = createParser('opencode', '/tmp');
+  assert.equal(ocParse({ type: 'text', sessionID: 'oc-1', part: { text: 'OpenCode reply' } })[1].text, 'OpenCode reply');
+  assert.equal(ocParse({ type: 'step_finish', part: { reason: 'stop', tokens: { input: 5, output: 7 } } })[0].ok, true);
+
+  const cxParse = createParser('codex', '/tmp');
+  assert.equal(cxParse({ type: 'thread.started', thread_id: 'th-1' })[0].id, 'th-1');
+  assert.equal(cxParse({ type: 'item.completed', item: { type: 'agent_message', text: 'Codex reply' } })[0].text, 'Codex reply');
+  assert.equal(cxParse({ type: 'turn.completed', usage: { input_tokens: 4, output_tokens: 6 } })[0].tokens, 10);
+
+  const gcParse = createParser('gemini-cli', '/tmp');
+  assert.equal(gcParse({ type: 'init', session_id: 'gc-1', model: 'gemini-2.5-flash' })[0].id, 'gc-1');
+  assert.equal(gcParse({ type: 'message', role: 'assistant', content: 'Gemini CLI reply' })[0].text, 'Gemini CLI reply');
+  assert.equal(gcParse({ type: 'result', status: 'success', stats: { total_tokens: 15 } })[0].ok, true);
+
+  // End-to-end Worker execution with fake OpenCode JSONL and fake Copilot plain-text CLI
+  const root = makeRoot();
+  const fakeScript = path.join(root, 'fake-cli.mjs');
+  fs.writeFileSync(
+    fakeScript,
+    `
+const args = process.argv.slice(2);
+if (args[0] === 'run' && args.includes('--format')) {
+  console.log(JSON.stringify({ type: 'step_start', sessionID: 'oc-sess-1' }));
+  console.log(JSON.stringify({ type: 'tool_use', part: { tool: 'read', state: { input: { path: 'AGENTS.md' } } } }));
+  console.log(JSON.stringify({ type: 'text', sessionID: 'oc-sess-1', part: { text: 'Done via opencode.\\n\\nSTATUS: done' } }));
+  console.log(JSON.stringify({ type: 'step_finish', sessionID: 'oc-sess-1', part: { reason: 'stop', tokens: { input: 10, output: 20 } } }));
+} else {
+  console.log('Done via plain CLI.\\n\\nSTATUS: done');
+}
+`,
+  );
+  const cfg = makeConfig();
+  cfg.agents.learner.runners_allowed = [...CLI_RUNNERS];
+  cfg.runners.opencode = { bin: process.execPath, prefix_args: [fakeScript] };
+  cfg.runners.copilot = { bin: process.execPath, prefix_args: [fakeScript] };
+  const hub = createHub({ root, configOverride: cfg });
+  hub.worker.start(40);
+  try {
+    const t1 = hub.createTask({ text: 'test opencode', agent: 'learner', mode: 'chat', runner: 'opencode' });
+    const d1 = await waitFor(settled(hub, t1.id), { label: 'opencode run' });
+    assert.equal(d1.status, 'done');
+    assert.equal(d1.session_id, 'oc-sess-1');
+    assert.equal(d1.messages.find((m) => m.role === 'agent').text, 'Done via opencode.');
+
+    const t2 = hub.createTask({ text: 'test copilot', agent: 'learner', mode: 'chat', runner: 'copilot' });
+    const d2 = await waitFor(settled(hub, t2.id), { label: 'copilot run' });
+    assert.equal(d2.status, 'done');
+    assert.equal(d2.messages.find((m) => m.role === 'agent').text, 'Done via plain CLI.');
+  } finally {
+    hub.stop();
   }
 });

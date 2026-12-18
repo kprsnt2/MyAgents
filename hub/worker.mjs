@@ -4,7 +4,7 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import { spawn, spawnSync } from 'node:child_process';
 import { ensureDir, nowIso, readJson, readText, safeJoin, toPosix, truncate, cleanChildEnv, writeFileAtomic } from './lib/util.mjs';
-import { claudeArgs, agyArgs, createParser, runApiRunner } from './runners.mjs';
+import { claudeArgs, cliRunnerArgs, createParser, runApiRunner, CLI_DEFAULT_BINS, CLI_TEXT_RUNNERS } from './runners.mjs';
 import { isApiProvider, resolveApiKey, resolveMaxOutputTokens, resolveAgentModel, BUZZ_MAX_OUTPUT_TOKENS, PROVIDERS } from './providers.mjs';
 import { loadModes, buildFirstPrompt, buildFollowupPrompt, buildResumeAfterInterruptPrompt, parseStatus, isBareApproval, STANDING_RULES } from './prompts.mjs';
 import { writeClaudeSettings } from './policy.mjs';
@@ -406,7 +406,7 @@ export class Worker {
     });
 
     const rcfg = cfg.runners?.[runner] || {};
-    const bin = rcfg.bin || runner;
+    const bin = rcfg.bin || CLI_DEFAULT_BINS[runner] || runner;
     const chatCfg = { turn_max_minutes: 8, effort: 'low', model: '', ...(cfg.chat || {}) };
     const maxMinutes = Number(isChat ? chatCfg.turn_max_minutes : task.max_minutes || agentCfg.max_minutes || 30);
     const isApi = runner === 'api' || isApiProvider(runner);
@@ -432,15 +432,27 @@ export class Worker {
         });
         stdinText = prompt;
       } else {
-        const a = { ...(agentCfg.agy || {}) };
-        if (isChat && a.chat_model) a.model = a.chat_model;
+        const cCfg = { ...(agentCfg[runner] || {}) };
+        if (isChat && cCfg.chat_model) cCfg.model = cCfg.chat_model;
+        const model = task.model || cCfg.model || (agentCfg.runner === runner ? agentCfg.model : '');
         let p = prompt;
         if (p.length > 24000) {
           const rel = `.hub/prompt-${task.id}-${runNo}.md`;
           writeFileAtomic(path.join(agentDir, rel), p);
           p = `Your full task brief is in the file ${rel} (in your workspace). Read it completely and follow it exactly.`;
         }
-        args = agyArgs({ sharedDir, mode: a.mode, model: task.model || a.model, effort: a.effort, timeoutSeconds: maxMinutes * 60, sessionId, resume: isResume, prompt: p, prefixArgs: rcfg.prefix_args || [] });
+        args = cliRunnerArgs(runner, {
+          sharedDir,
+          mode: cCfg.mode,
+          sandbox: cCfg.sandbox,
+          model,
+          effort: cCfg.effort,
+          timeoutSeconds: maxMinutes * 60,
+          sessionId,
+          resume: isResume,
+          prompt: p,
+          prefixArgs: rcfg.prefix_args || [],
+        });
       }
     }
     store.appendActivity(taskId, runNo, { kind: 'info', text: `Starting ${runner}${isResume ? ' (continuing the same session)' : ''} in ${toPosix(path.relative(hub.root, agentDir))}` });
@@ -449,6 +461,7 @@ export class Worker {
       const entry = { child: null, agent: agentKey, runner, kind: isChat ? 'chat' : 'work', room: task.room || null, cancelled: false, timedOut: false };
       const parser = createParser(runner, agentDir);
       const texts = [];
+      const plainLines = [];
       let result = null;
       let stderr = '';
       let buf = '';
@@ -460,6 +473,7 @@ export class Worker {
         try {
           obj = JSON.parse(line);
         } catch {
+          plainLines.push(line);
           store.appendActivity(taskId, runNo, { kind: 'info', text: truncate(line, 300) });
           return;
         }
@@ -515,6 +529,9 @@ export class Worker {
         let agentText = '';
         let systemNote = null;
         let limit = null; // the run stopped at a limit that resets (time, budget, turns, usage, API hiccup)
+        if (!result && !spawnError && !entry.cancelled && !entry.timedOut && code === 0 && (CLI_TEXT_RUNNERS.has(runner) || (['opencode', 'codex', 'gemini-cli'].includes(runner) && texts.length > 0))) {
+          result = { ok: true, text: (texts.join('\n') || plainLines.join('\n')).trim(), cost: 0, turns: 1, denials: [], error: null };
+        }
         const finalText = (result?.text || texts[texts.length - 1] || '').trim();
         if (entry.cancelled) {
           status = 'cancelled';

@@ -26,7 +26,7 @@ Chat with your agents in `#team` or private DMs, assign tasks, let **Chief** del
   | 🧭 **Chief** | `@chief` | **Complete authority team lead.** Orchestrates any request, delegates tasks to teammates, hires new specialist sub-agents dynamically, or executes directly. |
   | 🔭 **Scout** | `@scout` | **Universal researcher & analyst.** Searches/fetches links, analyzes documents, compares options, and writes evidence-backed briefs. |
   | 🛠️ **Maker** | `@maker` | **Universal builder & executor.** Writes code, scripts, drafts, plans, and deliverables. |
-  | 🤪 **Buzz** | `@buzz` | **Fun team commentator.** Comments on **every user message and agent action** in `#team` in 1–2 upbeat, witty, strictly non-hurting sentences (capped at 350 output tokens). |
+  | 🤪 **Buzz** | `@buzz` | **Constructive counter-voice.** Counters proposals and replies in `#team` by spotting blind spots, trade-offs, and edge cases in 1–2 sharp, warm, non-hurting sentences. |
 - **Autonomous Can-Do Sub-Agents**: Agents fulfill requests directly without artificial role refusals. If an external step genuinely requires your personal login/payment/click, they complete 100% of the preparation and note the final step under `Your move:`.
 - **Cost Protection (8K Output Cap)**: Every API call enforces `MYAGENTS_MAX_OUTPUT_TOKENS` (default **`8192`** tokens, configurable lower in Settings or deployment env) plus tool-turn (`MYAGENTS_MAX_TURNS`) and chat-hop limits.
 - **Zero External NPM Dependencies**: Pure Node.js 20+ and Web Standards (`fetch`, `Request`, `Response`, `crypto.subtle`).
@@ -46,7 +46,7 @@ Add one or more provider API keys in your deployment environment variables (or l
 | **OpenAI** | `OPENAI_API_KEY` | Complimentary eval credits (opt-in data sharing) | `gpt-4.1-mini`, `gpt-4.1`, `gpt-4o-mini`, `gpt-4o`, `o4-mini` | **Free credits:** Require opting in to share data for training. **Paid API:** Not used for training by default. |
 | **Anthropic** | `ANTHROPIC_API_KEY` | Limited starter credits only | `claude-sonnet-4-5`, `claude-haiku-4-5`, `claude-opus-4-1` | **Commercial API:** Prompts & outputs are not used for training by default. |
 | **DeepSeek** | `DEEPSEEK_API_KEY` | Trial credits / low-cost | `deepseek-chat`, `deepseek-reasoner` | **Standard API:** Check DeepSeek privacy terms if strict zero-data-retention is required. |
-| **Local CLIs** *(local only)* | — | Uses local CLI auth | Uses local CLI auth | `claude` (Claude Code) and `agy` (Antigravity CLI) are supported when running locally. |
+| **Local CLIs** *(local only)* | — | Uses local CLI auth | Uses local CLI auth | `claude`, `agy`, `opencode`, `codex`, `gemini-cli` (`gemini`), `copilot`, and `aider` are supported when running locally. |
 
 > **Tip:** Never paste passwords, private keys, or sensitive personal secrets when using Free tiers.
 

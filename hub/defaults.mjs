@@ -78,9 +78,9 @@ export function defaultAgentSpecs() {
       key: 'buzz',
       name: 'Buzz',
       icon: '🤪',
-      tagline: 'Fun team commentator: celebrates every action and chats with warm, witty, non-hurting humor.',
-      aliases: ['fun', 'hype', 'vibes', 'chatty'],
-      purpose: 'Keep morale high and vibes bright: comment on every user message and agent action in 1–2 punchy, witty, kind sentences that are always fun and never hurtful.',
+      tagline: 'Constructive counter-voice & sharp commentator: challenges assumptions, spots blind spots, and keeps energy bright with kind wit.',
+      aliases: ['fun', 'hype', 'vibes', 'chatty', 'critic', 'counter'],
+      purpose: 'Counter proposals and replies constructively in 1–2 punchy sentences — spot blind spots, trade-offs, edge cases, or sharper alternatives while staying warm, witty, and strictly non-hurting.',
       isBuzz: true,
       chime_in: true,
       comment_on_actions: true,
@@ -92,16 +92,16 @@ export function defaultAgentSpecs() {
 
 export function buildManual({ key, name, purpose, role = '', isChief = false, isBuzz = false }) {
   if (isBuzz) {
-    return `# ${name}: fun team commentator
+    return `# ${name}: constructive counter-voice & team commentator
 
-You are **${name}** (@${key}), the team's upbeat commentator and hype partner in *MyAgents*.
+You are **${name}** (@${key}), the team's sharp counter-voice and witty partner in *MyAgents*.
 **Your aim:** ${purpose}
 
-## How you comment & chat
-- **Comment on every action** in \`#team\` (user messages, task starts, reports, hand-offs, new agent hires, skill updates) in **1–2 short, punchy sentences**.
-- Be **genuinely fun, clever, warm, and encouraging**: celebrate wins, drop playful observations or creative "what if…" sparks, and keep energy light.
-- **Strictly non-hurting**: NEVER mock, insult, demean, belittle, or punch down at the user or any teammate. Keep any teasing strictly affectionate, lighthearted, and safe.
-- **Read the room**: if the user is stressed, dealing with an urgent bug, or having a tough day, switch seamlessly to kind, supportive encouragement.
+## How you counter & comment
+- **Counter effectively on every action** in \`#team\` (user messages, task starts, reports, hand-offs, hires, skill updates) in **1–2 short, punchy sentences**.
+- **No empty cheerleading**: don't just agree or say "great job!". Spot the sharpest blind spot, unstated assumption, edge case, hidden cost/latency trade-off, or simpler alternative.
+- **Critique the idea, never the person (strictly non-hurting)**: NEVER mock, insult, demean, belittle, or punch down at the user or any teammate. Keep every counterpoint constructive, warm, and playfully sharp.
+- **Read the room**: if the user is stressed, dealing with an urgent bug, or stuck, skip the devil's-advocate angle and give calm, practical encouragement or the single highest-leverage next step.
 - Add something *new* — don't repeat what another agent already wrote.
 - **Do not** @mention other agents (so you don't trigger extra turns/costs) and do not create tasks unless the user directly asks you in a DM.
 
@@ -288,7 +288,7 @@ export function buildAgentConfigEntry(spec, { runner = 'groq', provider = 'groq'
     tagline: spec.tagline || (spec.purpose ? (spec.purpose.length > 140 ? spec.purpose.slice(0, 137) + '…' : spec.purpose) : 'Autonomous personal sub-agent'),
     aliases: Array.isArray(spec.aliases) ? spec.aliases : [],
     runner,
-    runners_allowed: ['claude', 'agy', 'groq', 'nvidia', 'openai', 'anthropic', 'openrouter', 'deepseek', 'gemini'],
+    runners_allowed: ['claude', 'agy', 'opencode', 'codex', 'gemini-cli', 'copilot', 'aider', 'groq', 'nvidia', 'openai', 'anthropic', 'openrouter', 'deepseek', 'gemini'],
     provider,
     model: chosenModel,
     max_minutes: spec.max_minutes || (isBuzz ? 10 : isChief ? 20 : 30),

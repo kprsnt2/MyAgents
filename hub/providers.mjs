@@ -30,7 +30,7 @@ export const PROVIDERS = {
       'qwen/qwen3-32b',
     ],
     defaultModel: { free: 'openai/gpt-oss-120b', paid: 'openai/gpt-oss-120b' },
-    cheapModel: 'openai/gpt-oss-120b',
+    cheapModel: 'openai/gpt-oss-20b',
     trainingNotice: {
       free: 'Groq Free Tier is rate-limited; review Groq privacy terms before sending sensitive private secrets.',
       paid: 'Groq Developer / Enterprise tiers follow commercial API privacy and zero-data-retention policies.',

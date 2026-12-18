@@ -1,14 +1,14 @@
 # MyAgents: guide for AI sessions opened in this folder
 
 This folder is the **MyAgents** generalized multi-agent system:
-- Local hub (`hub/server.mjs`, `http://127.0.0.1:8790`) with file-backed tasks, chat rooms, CLI runners (`claude`, `agy`), and 7 HTTP API providers (`groq`, `gemini`, `openrouter`, `nvidia`, `openai`, `anthropic`, `deepseek`).
+- Local hub (`hub/server.mjs`, `http://127.0.0.1:8790`) with file-backed tasks, chat rooms, CLI runners (`claude`, `agy`, `opencode`, `codex`, `gemini-cli`, `copilot`, `aider`), and 7 HTTP API providers (`groq`, `gemini`, `openrouter`, `nvidia`, `openai`, `anthropic`, `deepseek`).
 - Cloud/serverless adapters (`hub/cloud-handler.mjs`, `api/index.mjs` for Vercel, `cloudflare/worker.mjs` + `wrangler.toml` for Cloudflare Workers).
 
 ## Default Team
 - `chief` (🧭): Complete authority team lead. Coordinates, executes directly, delegates, and hires new specialist agents dynamically.
 - `scout` (🔭): Universal researcher & analyst.
 - `maker` (🛠️): Universal builder & executor.
-- `buzz` (🤪): Fun commentator who reacts to every action in `#team` with upbeat, non-hurting humor.
+- `buzz` (🤪): Constructive counter-voice who challenges assumptions and reacts to `#team` actions with sharp, warm, non-hurting wit.
 
 ## CLI Commands (when local hub is running)
 ```

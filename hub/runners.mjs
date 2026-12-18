@@ -1,10 +1,23 @@
-// Adapters for agent CLIs (claude, agy) and direct HTTP API providers (groq, nvidia, openai, anthropic, openrouter, deepseek, gemini).
+// Adapters for agent CLIs (claude, agy, opencode, codex, gemini-cli, copilot, aider) and direct HTTP API providers.
 import fs from 'node:fs';
 import path from 'node:path';
 import { truncate, safeJoin, ensureDir, readText } from './lib/util.mjs';
 import { API_PROVIDER_IDS, isApiProvider, runAgentLoop, resolveMaxOutputTokens, safeWebFetch } from './providers.mjs';
 
-export const RUNNERS = ['claude', 'agy', 'api', ...API_PROVIDER_IDS];
+export const CLI_RUNNERS = Object.freeze(['claude', 'agy', 'opencode', 'codex', 'gemini-cli', 'copilot', 'aider']);
+export const CLI_DEFAULT_BINS = Object.freeze({
+  claude: 'claude',
+  agy: 'agy',
+  opencode: 'opencode',
+  codex: 'codex',
+  'gemini-cli': 'gemini',
+  copilot: 'copilot',
+  aider: 'aider',
+});
+export const CLI_TEXT_RUNNERS = new Set(['copilot', 'aider']);
+export const RUNNERS = [...CLI_RUNNERS, 'api', ...API_PROVIDER_IDS];
+
+const safeCliPrompt = (prompt) => (/^\s*-/.test(String(prompt || '')) ? `Task:\n${prompt}` : String(prompt || ''));
 
 function summarizeInput(input, agentDir) {
   if (!input || typeof input !== 'object') return '';
@@ -163,8 +176,179 @@ export function createAgyParser(agentDir) {
   };
 }
 
+export function opencodeArgs({ model, sessionId, resume, prompt, prefixArgs = [] }) {
+  const args = [...prefixArgs, 'run', '--format', 'json'];
+  if (model) args.push('--model', model);
+  if (resume && sessionId) args.push('--session', sessionId);
+  args.push(safeCliPrompt(prompt));
+  return args;
+}
+
+export function codexArgs({ model, sandbox = 'workspace-write', prompt, prefixArgs = [] }) {
+  const args = [...prefixArgs, 'exec', '--json', '--sandbox', sandbox, '--ask-for-approval', 'never'];
+  if (model) args.push('--model', model);
+  args.push(safeCliPrompt(prompt));
+  return args;
+}
+
+export function geminiCliArgs({ model, sessionId, resume, prompt, prefixArgs = [] }) {
+  const args = [...prefixArgs, '--output-format', 'stream-json', '--approval-mode', 'yolo'];
+  if (model) args.push('--model', model);
+  if (resume && sessionId) args.push('--resume', sessionId);
+  args.push('-p', safeCliPrompt(prompt));
+  return args;
+}
+
+export function copilotArgs({ model, prompt, prefixArgs = [] }) {
+  const args = [...prefixArgs, '-p', safeCliPrompt(prompt), '--yolo'];
+  if (model) args.push('--model', model);
+  return args;
+}
+
+export function aiderArgs({ model, prompt, prefixArgs = [] }) {
+  const args = [...prefixArgs, '--message', safeCliPrompt(prompt), '--yes-always', '--no-pretty', '--no-stream'];
+  if (model) args.push('--model', model);
+  return args;
+}
+
+const CLI_ARGS_BUILDERS = {
+  agy: agyArgs,
+  opencode: opencodeArgs,
+  codex: codexArgs,
+  'gemini-cli': geminiCliArgs,
+  copilot: copilotArgs,
+  aider: aiderArgs,
+};
+
+export function cliRunnerArgs(runner, opts = {}) {
+  const build = CLI_ARGS_BUILDERS[runner];
+  if (!build) throw new Error(`Unsupported CLI runner "${runner}"`);
+  return build(opts);
+}
+
+export function createOpenCodeParser(agentDir) {
+  const texts = [];
+  let sessionId = null;
+  return function parse(obj) {
+    const ev = [];
+    if (!obj || typeof obj !== 'object') return ev;
+    const sid = obj.sessionID || obj.session_id;
+    if (sid && sid !== sessionId) {
+      sessionId = sid;
+      ev.push({ kind: 'session', id: sid });
+    }
+    if (obj.type === 'text') {
+      const text = String(obj.part?.text ?? obj.text ?? obj.content ?? '').trim();
+      if (text) {
+        texts.push(text);
+        ev.push({ kind: 'text', text });
+      }
+    } else if (obj.type === 'tool_use') {
+      const p = obj.part || obj;
+      ev.push({ kind: 'tool', name: p.tool || p.name || 'tool', detail: summarizeInput(p.state?.input || p.input, agentDir), sub: false });
+    } else if (obj.type === 'step_finish') {
+      const p = obj.part || obj;
+      const reason = p.reason || obj.reason;
+      const tok = p.tokens || obj.tokens;
+      const totalTokens = tok ? (tok.input || 0) + (tok.output || 0) + (tok.reasoning || 0) : null;
+      if (reason === 'stop') {
+        ev.push({ kind: 'result', ok: true, text: texts.join('\n').trim(), cost: Number(p.cost || obj.cost) || 0, turns: 1, sessionId, denials: [], tokens: totalTokens, error: null });
+      }
+    } else if (obj.type === 'error' || obj.error) {
+      const msg = obj.error?.message || obj.message || obj.error || JSON.stringify(obj);
+      ev.push({ kind: 'result', ok: false, text: texts.join('\n').trim(), cost: 0, turns: 1, sessionId, denials: [], error: truncate(String(msg), 300) });
+    }
+    return ev;
+  };
+}
+
+export function createCodexParser(agentDir) {
+  const texts = [];
+  let threadId = null;
+  return function parse(obj) {
+    const ev = [];
+    if (!obj || typeof obj !== 'object') return ev;
+    if (obj.type === 'thread.started' && obj.thread_id) {
+      threadId = obj.thread_id;
+      ev.push({ kind: 'session', id: threadId });
+    } else if (obj.type === 'item.completed' && obj.item) {
+      const item = obj.item;
+      if (item.type === 'agent_message' && item.text) {
+        texts.push(item.text);
+        ev.push({ kind: 'text', text: item.text });
+      } else if (item.type === 'command_execution') {
+        ev.push({ kind: 'tool', name: 'command', detail: summarizeInput({ command: item.command }, agentDir), sub: false });
+      } else if (item.type === 'file_change') {
+        ev.push({ kind: 'tool', name: 'file_change', detail: truncate(JSON.stringify(item.changes || ''), 200), sub: false });
+      } else if (item.type === 'mcp_tool_call' || item.type === 'web_search') {
+        ev.push({ kind: 'tool', name: item.tool || item.type, detail: summarizeInput(item.arguments || item, agentDir), sub: false });
+      }
+    } else if (obj.type === 'turn.completed') {
+      const u = obj.usage || {};
+      const tokens = u.input_tokens || u.output_tokens ? (u.input_tokens || 0) + (u.output_tokens || 0) : null;
+      ev.push({ kind: 'result', ok: true, text: texts.join('\n').trim(), cost: 0, turns: 1, sessionId: threadId, denials: [], tokens, error: null });
+    } else if (obj.type === 'turn.failed' || obj.type === 'error') {
+      const msg = obj.error?.message || obj.message || 'codex turn failed';
+      ev.push({ kind: 'result', ok: false, text: texts.join('\n').trim(), cost: 0, turns: 1, sessionId: threadId, denials: [], error: truncate(String(msg), 300) });
+    }
+    return ev;
+  };
+}
+
+export function createGeminiCliParser(agentDir) {
+  const texts = [];
+  let sessionId = null;
+  return function parse(obj) {
+    const ev = [];
+    if (!obj || typeof obj !== 'object') return ev;
+    if (obj.type === 'init') {
+      sessionId = obj.session_id || null;
+      if (sessionId) ev.push({ kind: 'session', id: sessionId });
+      ev.push({ kind: 'info', text: `gemini ${obj.model || ''}`.trim() });
+    } else if (obj.type === 'message' && obj.role === 'assistant') {
+      const text = String(obj.content || obj.text || '').trim();
+      if (text) {
+        texts.push(text);
+        ev.push({ kind: 'text', text });
+      }
+    } else if (obj.type === 'tool_use') {
+      ev.push({ kind: 'tool', name: obj.tool_name || obj.name || 'tool', detail: summarizeInput(obj.parameters || obj.args, agentDir), sub: false });
+    } else if (obj.type === 'tool_result' && (obj.status === 'error' || obj.error)) {
+      ev.push({ kind: 'tool_error', detail: truncate(String(obj.output || obj.error?.message || obj.error || 'tool error'), 240) });
+    } else if (obj.type === 'result') {
+      const ok = obj.status === 'success' || (!obj.error && obj.status !== 'error');
+      const u = obj.stats || obj.usage || {};
+      const text = (texts.join('\n') || String(obj.response || '')).trim();
+      ev.push({
+        kind: 'result',
+        ok,
+        text,
+        cost: 0,
+        turns: u.turns || 1,
+        sessionId,
+        denials: [],
+        tokens: u.total_tokens || null,
+        error: ok ? null : truncate(String(obj.error?.message || obj.error || obj.status || 'gemini error'), 300),
+      });
+    } else if (obj.type === 'error') {
+      ev.push({ kind: 'info', text: truncate(`gemini error: ${obj.message || obj.error || JSON.stringify(obj)}`, 300) });
+    }
+    return ev;
+  };
+}
+
+const PARSER_FACTORIES = {
+  claude: createClaudeParser,
+  agy: createAgyParser,
+  opencode: createOpenCodeParser,
+  codex: createCodexParser,
+  'gemini-cli': createGeminiCliParser,
+  copilot: () => () => [],
+  aider: () => () => [],
+};
+
 export function createParser(runner, agentDir) {
-  return runner === 'agy' ? createAgyParser(agentDir) : createClaudeParser(agentDir);
+  return (PARSER_FACTORIES[runner] || createClaudeParser)(agentDir);
 }
 
 // ---------------------------------------------------------------- Direct HTTP API Runner (local mode)

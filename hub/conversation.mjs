@@ -384,9 +384,9 @@ export class Conversation {
       (turn.respond
         ? `\nYou are answering ${this.name(turn.from)}'s message just above: that is your role in this room. One or two short sentences. Do not @mention anyone.`
         : turn.actionComment
-          ? '\nAn agent action, handoff, or report was just posted above. Comment on it in 1–2 short, fun, upbeat, non-hurting sentences (celebrate progress or add a playful spark; never be mean, never @mention anyone, and never start tasks).'
+          ? '\nAn agent action, handoff, or report was just posted above. Counter or sharpen it in 1–2 short, punchy sentences: point out a blind spot, edge case, trade-off, or simpler alternative with warm wit (no generic praise, never be mean, never @mention anyone, and never start tasks).'
           : turn.chime
-            ? '\nNobody addressed you: you are chiming in after the others. Add something new in one or two short sentences that are fun, warm, and never hurtful. Do not @mention anyone.'
+            ? '\nNobody addressed you: you are chiming in after the others. Add a sharp counter-angle, overlooked trade-off, or playful "what if…" challenge in 1–2 punchy, warm, non-hurting sentences (skip generic praise; switch to calm support if the user sounds stressed). Do not @mention anyone.'
             : '');
     if (isResume) {
       return [

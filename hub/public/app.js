@@ -87,6 +87,7 @@ const FILTERS = [
 
 const CLAUDE_MODELS = ['sonnet', 'opus', 'haiku', 'fable'];
 const AGY_MODELS = ['gemini-4-hydrogen-low', 'gemini-4-hydrogen-medium', 'gemini-4-hydrogen-high', 'gemini-4-hydrogen-xhigh'];
+const CLI_RUNNERS = ['claude', 'agy', 'opencode', 'codex', 'gemini-cli', 'copilot', 'aider'];
 const PROVIDER_ORDER = ['groq', 'gemini', 'openrouter', 'nvidia', 'openai', 'anthropic', 'deepseek'];
 
 // ------------------------------------------------------------------ helpers
@@ -726,7 +727,7 @@ function composerSelects() {
   const ak = effectiveAgentKey();
   const agent = ak ? agentOf(ak) : null;
   const modes = agent ? agent.modes : [];
-  const runners = agent ? agent.runners_allowed : ['groq', 'gemini', 'openrouter', 'nvidia', 'openai', 'anthropic', 'deepseek', 'claude', 'agy'];
+  const runners = agent ? agent.runners_allowed : [...PROVIDER_ORDER, ...CLI_RUNNERS];
   const effRunner = c.runner !== 'default' ? c.runner : agent?.runner || S.queue?.default_runner || 'groq';
   const pInfo = S.providers?.[effRunner];
   const models = effRunner === 'agy' ? AGY_MODELS : effRunner === 'claude' ? CLAUDE_MODELS : [...new Set([...(pInfo?.freeModels || []), ...(pInfo?.paidModels || [])])];
@@ -1502,7 +1503,7 @@ async function renderSettings() {
   const port = location.port || '8790';
   const bookmarklet = `javascript:(()=>{const u=encodeURIComponent(location.href),t=encodeURIComponent(document.title),s=encodeURIComponent(String(getSelection()||'').slice(0,1500));window.open('${location.origin}/#add?url='+u+'&title='+t+'&sel='+s,'myagents');})()`;
   const pct = (v) => Math.round((Number(v) || 0) * 100);
-  const allRunnerOpts = [...PROVIDER_ORDER, ...(isCloud ? [] : ['claude', 'agy'])];
+  const allRunnerOpts = [...PROVIDER_ORDER, ...(isCloud ? [] : CLI_RUNNERS)];
   main.innerHTML = `
     <div class="settings">
       <div class="c-row" style="justify-content:space-between;margin-bottom:8px">

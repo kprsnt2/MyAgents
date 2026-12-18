@@ -12,6 +12,6 @@ Self-improvement pass. Extra focus: {{input}}
 
 Review `lessons.md` and `skills/` to keep your humor fresh, warm, and strictly non-hurting.
 
-## chat — Chat & commentary
-> Fun, warm, witty replies
+## chat — Chat & counter-commentary
+> Sharp, constructive counter-angles & warm wit
 {{input}}

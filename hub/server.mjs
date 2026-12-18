@@ -15,6 +15,7 @@ import { scaffoldAgent, applySetupToLocalHub } from './scaffold.mjs';
 import { CHAT_DEFAULTS } from './conversation.mjs';
 import { RemoteAccess, LOGIN_PAGE } from './remote.mjs';
 import { API_PROVIDER_IDS, isApiProvider, providerStatusSummary, resolveMaxOutputTokens, DEFAULT_MAX_OUTPUT_TOKENS } from './providers.mjs';
+import { CLI_RUNNERS } from './runners.mjs';
 
 const VERSION = '0.2.0';
 const PUBLIC_DIR = path.join(HUB_DIR, 'public');
@@ -206,7 +207,7 @@ export function startServer({ root = DEFAULT_ROOT, port, open = true, hub: given
         if (k in patch.queue && Number.isFinite(Number(patch.queue[k]))) out.queue[k] = Math.max(0, Math.min(max, Math.round(Number(patch.queue[k]))));
       }
       if (['ask', 'agy', 'wait'].includes(patch.queue.on_claude_limit)) out.queue.on_claude_limit = patch.queue.on_claude_limit;
-      if (['claude', 'agy', 'api', ...API_PROVIDER_IDS].includes(patch.queue.default_runner)) out.queue.default_runner = patch.queue.default_runner;
+      if ([...CLI_RUNNERS, 'api', ...API_PROVIDER_IDS].includes(patch.queue.default_runner)) out.queue.default_runner = patch.queue.default_runner;
     }
     if (isPlainObject(patch.provider)) {
       out.provider = {};
